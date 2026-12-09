@@ -7,10 +7,6 @@
     "de": "Gestoppt – „Starten“ oben startet den Monitor.",
     "en": "Stopped – “Start” above starts the monitor."
   },
-  "page.order.hint": {
-    "de": "Die neue Reihenfolge gilt nach „Stoppen“ und „Starten“.",
-    "en": "The new order takes effect after Stop and Start."
-  },
   "page.setup": {
     "de": "Einrichtung",
     "en": "Setup"
@@ -78,18 +74,6 @@
   "page.display": {
     "de": "Anzeige",
     "en": "Display"
-  },
-  "page.order": {
-    "de": "Reihenfolge der Symbole",
-    "en": "Icon order"
-  },
-  "page.order.cpu": {
-    "de": "CPU zuerst",
-    "en": "CPU first"
-  },
-  "page.order.gpu": {
-    "de": "GPU zuerst",
-    "en": "GPU first"
   },
   "page.sensor_cpu": {
     "de": "Sensor im CPU-Symbol",
@@ -356,16 +340,16 @@
     "en": "Taskbar"
   },
   "page.taskbar.text": {
-    "de": "Zeigt CPU- und GPU-Temperatur als Zahlen neben dem Symbol der Toolbox, in der Ampelfarbe; der Streifen darunter sagt, welche welche ist (blau = CPU, grün = GPU).",
-    "en": "Shows CPU and GPU temperature as numbers next to the Toolbox's icon, in the traffic-light colour; the stripe below tells which is which (blue = CPU, green = GPU)."
+    "de": "Zeigt CPU- und GPU-Temperatur als Zahlen in der Taskleiste, in der Ampelfarbe; der Streifen darunter sagt, welche welche ist (blau = CPU, grün = GPU). Zieh sie in die Reihenfolge, die du willst – die Statuszeile folgt ihr.",
+    "en": "Shows CPU and GPU temperature as numbers in the taskbar, in the traffic-light colour; the stripe below tells which is which (blue = CPU, green = GPU). Drag them into the order you like – the status line follows it."
   },
   "page.taskbar.switch": {
     "de": "Temperaturen in der Taskleiste",
     "en": "Temperatures in the taskbar"
   },
   "page.taskbar.hidden": {
-    "de": "Windows 11 versteckt neue Symbole erst im Überlauf (^). So holst du sie heraus: Einstellungen → Personalisierung → Taskleiste → „Andere Infobereichssymbole“ → bei „Windows Toolbox“ die Einträge einschalten (oder die Zahlen aus dem ^ in die Taskleiste ziehen). Nach dem Verschieben des Ordners musst du das noch einmal tun.",
-    "en": "Windows 11 first hides new icons in the overflow (^). To get them out: Settings → Personalisation → Taskbar → “Other system tray icons” → switch on the entries of “Windows Toolbox” (or drag the numbers out of the ^ into the taskbar). After moving the folder you have to do this again."
+    "de": "Windows 11 versteckt neue Symbole erst im Überlauf (^). So holst du sie heraus: Einstellungen → Personalisierung → Taskleiste → „Andere Infobereichssymbole“ → bei „Hardware Monitor“ die Einträge einschalten (oder die Zahlen aus dem ^ in die Taskleiste ziehen). Nach dem Verschieben des Ordners musst du das noch einmal tun.",
+    "en": "Windows 11 first hides new icons in the overflow (^). To get them out: Settings → Personalisation → Taskbar → “Other system tray icons” → switch on the entries of “Hardware Monitor” (or drag the numbers out of the ^ into the taskbar). After moving the folder you have to do this again."
   },
   "page.taskbar.open": {
     "de": "Taskleisten-Einstellungen öffnen",
@@ -462,6 +446,10 @@
   "tray.privacy_on": {
     "de": "Privacy mode: an",
     "en": "Privacy mode: on"
+  },
+  "tray.set_up": {
+    "de": "Einrichten … (einmal, mit Admin-Rechten)",
+    "en": "Set up … (once, with admin rights)"
   },
   "tray.privacy_off": {
     "de": "Privacy mode: aus",

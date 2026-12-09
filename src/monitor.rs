@@ -368,24 +368,26 @@ fn level(value: Option<f64>, warn: u32, hot: u32) -> Health {
     }
 }
 
+/// The live displays, always in this order: the n-th one is always the same tray icon (uid 2 + n), so Windows keeps
+/// each where the user dragged it. Which one stands left is `icon_order`, read from the taskbar (`arranged`).
+pub const LIVE: [&str; 2] = ["cpu", "gpu"];
+
 /// `gpu`: `None` = this PC has no GPU temperature (no icon, nothing in the line).
 fn running_report(s: &Settings, cpu: Option<f64>, gpu: Option<Option<f64>>, summary: String, plug: PlugView) -> Report {
     let shown = |v: Option<f64>| v.map_or("–".to_string(), |v| format!("{v:.0} °C"));
-    let mut parts = vec![];
-    let mut live = vec![];
-    for kind in &s.icon_order {
-        let (value, warn, hot, stripe) = match kind.as_str() {
-            "cpu" => (Some(cpu), s.cpu_warn_temp, s.cpu_hot_temp, STRIPE_CPU),
-            _ => (gpu, s.gpu_warn_temp, s.gpu_hot_temp, STRIPE_GPU),
-        };
-        let Some(value) = value else { continue };
-        parts.push(format!("{} {}", kind.to_uppercase(), shown(value)));
-        if s.taskbar_temps {
-            let text = value.map_or("--".to_string(), |v| format!("{v:.0}"));
-            live.push(Live { text, state: level(value, warn, hot), stripe: Some(stripe) });
-        }
-    }
-    Report { phase: Phase::Running, message: t!("message.running"), temps: parts.join("  ·  "), order: Some(s.icon_order.clone()), power_summary: Some(summary), live, plug: (s.plug).then_some(plug) }
+    // value, warn, hot, stripe – `None`: this PC has no such temperature.
+    let of = |kind: &str| match kind {
+        "cpu" => Some((cpu, s.cpu_warn_temp, s.cpu_hot_temp, STRIPE_CPU)),
+        _ => gpu.map(|gpu| (gpu, s.gpu_warn_temp, s.gpu_hot_temp, STRIPE_GPU)),
+    };
+    // The line in the order of the icons in the taskbar.
+    let parts: Vec<String> = s.icon_order.iter().filter(|k| LIVE.contains(&k.as_str())).filter_map(|k| of(k).map(|(value, ..)| format!("{} {}", k.to_uppercase(), shown(value)))).collect();
+    let live = if s.taskbar_temps {
+        LIVE.iter().filter_map(|k| of(k)).map(|(value, warn, hot, stripe)| Live { text: value.map_or("--".to_string(), |v| format!("{v:.0}")), state: level(value, warn, hot), stripe: Some(stripe) }).collect()
+    } else {
+        vec![]
+    };
+    Report { phase: Phase::Running, message: t!("message.running"), temps: parts.join("  ·  "), power_summary: Some(summary), live, plug: (s.plug).then_some(plug) }
 }
 
 /// The power line on the page: now, today, this month, in total. With a plug its measured values (the whole desk),
@@ -468,8 +470,9 @@ mod tests {
         kit::i18n::set_language("en");
         let s = Settings { taskbar_temps: true, icon_order: vec!["gpu".into(), "cpu".into()], ..Settings::default() };
         let r = running_report(&s, Some(52.4), Some(Some(84.0)), String::new(), PlugView::default());
+        // The line follows the order in the taskbar; the icons themselves always come CPU, GPU – each its own uid.
         assert_eq!(r.temps, "GPU 84 °C  ·  CPU 52 °C");
-        assert_eq!(r.live.iter().map(|l| (l.text.as_str(), l.state, l.stripe)).collect::<Vec<_>>(), vec![("84", Health::Bad, Some(STRIPE_GPU)), ("52", Health::Ok, Some(STRIPE_CPU))]);
+        assert_eq!(r.live.iter().map(|l| (l.text.as_str(), l.state, l.stripe)).collect::<Vec<_>>(), vec![("52", Health::Ok, Some(STRIPE_CPU)), ("84", Health::Bad, Some(STRIPE_GPU))]);
         // Without a GPU temperature (Intel onboard graphics): only the CPU; off: no live displays.
         let r = running_report(&Settings::default(), None, None, String::new(), PlugView::default());
         assert_eq!((r.temps.as_str(), r.live.len()), ("CPU –", 0));

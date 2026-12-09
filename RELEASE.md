@@ -16,6 +16,15 @@ The monitor itself runs without admin rights.
   `….broken-<time>.json` and `log.txt` says so.
 - **Power tab:** "everything else at the plug" is teal now. Days and hours when the PC was off show the plug's
   standby in light grey, with their own legend entry and hover text.
+- **The monitor draws its tray icons itself**, with and without the Toolbox – so they stay where you dragged them
+  instead of changing hands whenever the Toolbox starts or quits. Windows lists them as "Hardware Monitor". A click
+  on a number opens the detail window; with "Temperatures in the taskbar" off it shows its own symbol. The menu has
+  "Set up …" while it is not set up, "Settings" (the Toolbox's page – the Toolbox is started for it if needed),
+  "Start with Windows" and "Check for updates".
+- **The order of the two numbers is where you drag them** – the status line follows it. The setting "Icon order"
+  is gone. After this update the numbers may stand the other way round once: drag them where you want them.
+- The numbers in the taskbar are drawn sharp in the size Windows shows them (Bahnschrift).
+- Needs a Toolbox of 2026-12-09 or later; an older one shows the numbers a second time.
 
 ## New in 1.0.2
 

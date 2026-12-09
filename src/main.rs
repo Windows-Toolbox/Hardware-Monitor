@@ -60,7 +60,8 @@ pub struct Settings {
     pub popup_interval: f64,
     /// "auto", "on", "off".
     pub efficiency_mode: String,
-    /// Takes effect when the sensors start again.
+    /// The temperatures from left to right as their icons stand in the taskbar – not set on the page any more, but
+    /// read when the user drags the icons (`arranged`, 2026-12-09). The status line and the detail window follow it.
     pub icon_order: Vec<String>,
     /// "auto" or a sensor name.
     pub cpu_sensor: String,
@@ -182,10 +183,8 @@ struct Report {
     message: String,
     /// "CPU 45 °C · GPU 38 °C".
     temps: String,
-    /// The order the running sensors were started with.
-    order: Option<Vec<String>>,
     power_summary: Option<String>,
-    /// The numbers for the taskbar (empty when switched off).
+    /// The numbers for the taskbar (empty when switched off), always in the order of `monitor::LIVE`.
     live: Vec<Live>,
     /// With a smart plug: what it says.
     plug: Option<monitor::PlugView>,
@@ -193,7 +192,7 @@ struct Report {
 
 impl Report {
     fn starting() -> Report {
-        Report { phase: Phase::Starting, message: t!("message.starting"), temps: String::new(), order: None, power_summary: None, live: vec![], plug: None }
+        Report { phase: Phase::Starting, message: t!("message.starting"), temps: String::new(), power_summary: None, live: vec![], plug: None }
     }
 
     fn health(&self) -> Health {
@@ -351,9 +350,6 @@ impl Program for Monitor {
         p.section(t!("page.status"), |p| {
             if self.running {
                 p.status(r.line(), r.health());
-                if r.order.as_ref().is_some_and(|o| *o != s.icon_order) {
-                    p.status(t!("page.order.hint"), Health::Warn);
-                }
                 for (name, state) in &self.fan_info {
                     let text = match (state.software, state.pct, state.note.as_deref()) {
                         (true, _, Some("boost")) => {
@@ -395,7 +391,6 @@ impl Program for Monitor {
             p.text(t!("page.efficiency.info"));
         });
         p.section(t!("page.display"), |p| {
-            p.choice(t!("page.order"), "icon_order", &[(vec!["cpu", "gpu"], t!("page.order.cpu")), (vec!["gpu", "cpu"], t!("page.order.gpu"))]);
             let sensors = |known: &[&str], current: &str| {
                 let mut v = vec![("auto".to_string(), t!("page.automatic"))];
                 v.extend(known.iter().map(|n| (n.to_string(), n.to_string())));
@@ -486,7 +481,22 @@ impl Program for Monitor {
             return Tray::default();
         }
         let label = if self.settings.privacy_mode { t!("tray.privacy_on") } else { t!("tray.privacy_off") };
-        Tray { line: self.report.line(), menu: vec![MenuEntry { label, action: "toggle_privacy".into() }], live: self.report.live.clone() }
+        let mut menu = vec![MenuEntry { label, action: "toggle_privacy".into() }];
+        // Not set up yet: the page's button in the menu too – a monitor without a Toolbox has no page (DESIGN.md 9).
+        if self.report.phase == Phase::NotSetUp && self.bridge.busy.is_none() {
+            menu.insert(0, MenuEntry { label: t!("tray.set_up"), action: "bridge_set_up".into() });
+        }
+        Tray { line: self.report.line(), menu, live: self.report.live.clone() }
+    }
+
+    /// The user dragged the temperature icons: the line follows their order and keeps it. Each temperature keeps its
+    /// own icon (`monitor::LIVE`), so Windows keeps each where it was put.
+    fn arranged(&mut self, order: &[usize], s: &mut Settings) {
+        let kinds: Vec<String> = order.iter().filter_map(|&i| monitor::LIVE.get(i)).map(|k| k.to_string()).collect();
+        if kinds.len() == monitor::LIVE.len() && kinds != s.icon_order {
+            app::log(&format!("the taskbar icons were moved: {}", kinds.join(", ")));
+            s.icon_order = kinds;
+        }
     }
 
     fn applied(&mut self, s: &Settings) {
@@ -594,6 +604,12 @@ fn do_orders(rt: &Runtime<Monitor>) {
             Order::Check => None,
         };
         app::log(&format!("bridge {order:?}: {result:?}"));
+        // The page shows the result; started from the tray menu with no page open, a message says it.
+        if let (Some((text, health)), false) = (&result, rt.page_shown()) {
+            if matches!(order, Order::SetUp | Order::Remove) {
+                app::tell("Hardware Monitor", text, *health == Health::Bad);
+            }
+        }
         rt.with(|p, _| {
             p.bridge.busy = None;
             if result.is_some() {
@@ -759,13 +775,26 @@ mod tests {
         let text = page(&m, &s);
         assert!(text.contains("PawnIO: there") && text.contains("LibreHardwareMonitor: missing"), "{text}");
         m.running = true;
-        m.report = Report { phase: Phase::Running, temps: "CPU 45 °C  ·  GPU –".into(), order: Some(vec!["gpu".into(), "cpu".into()]), power_summary: Some("now ≈ 120 W".into()), ..Report::starting() };
+        m.report = Report { phase: Phase::Running, temps: "CPU 45 °C  ·  GPU –".into(), power_summary: Some("now ≈ 120 W".into()), ..Report::starting() };
         let text = page(&m, &s);
         assert!(text.contains("CPU 45 °C  ·  GPU –"), "{text}");
-        assert!(text.contains("after Stop and Start"), "the order differs from the running one");
         assert!(text.contains("now ≈ 120 W"));
         assert_eq!(m.status(true).text, "CPU 45 °C  ·  GPU –");
         assert_eq!(m.status(false), Status::default());
+    }
+
+    /// Dragging the icons in the taskbar sets the order (`monitor::LIVE`: index 0 = CPU, 1 = GPU); half a picture
+    /// (only one icon read) changes nothing.
+    #[test]
+    fn the_order_follows_the_taskbar() {
+        let mut m = monitor(false);
+        let mut s = Settings::default();
+        m.arranged(&[1, 0], &mut s);
+        assert_eq!(s.icon_order, ["gpu", "cpu"]);
+        m.arranged(&[0], &mut s);
+        assert_eq!(s.icon_order, ["gpu", "cpu"]);
+        m.arranged(&[0, 1], &mut s);
+        assert_eq!(s.icon_order, ["cpu", "gpu"]);
     }
 
     #[test]

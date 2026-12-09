@@ -121,9 +121,10 @@ fn window_title(private: bool) -> String {
 }
 
 /// Size and position in points: the saved ones ("WxH+X+Y" in pixels) if that place is still on a screen, else at
-/// the bottom right of the screen where the mouse is.
+/// the bottom right of the screen where the mouse is (`ui::bottom_right`, the same place every window of ours starts
+/// at).
 fn placement(saved: &str) -> ([f32; 2], [f32; 2]) {
-    let scale = system_scale();
+    let scale = ui::system_scale();
     let parse = || -> Option<[i32; 4]> {
         let (size, rest) = saved.split_once('+')?;
         let (w, h) = size.split_once('x')?;
@@ -132,41 +133,11 @@ fn placement(saved: &str) -> ([f32; 2], [f32; 2]) {
         Some([w.parse().ok()?, h.parse().ok()?, x.parse().ok()?, y.parse().ok()?])
     };
     if let Some([w, h, x, y]) = parse()
-        && work_area(x + w / 2, y + h / 2).is_some()
+        && ui::work_area(x + w / 2, y + h / 2).is_some()
     {
         return ([w as f32 / scale, h as f32 / scale], [x as f32 / scale, y as f32 / scale]);
     }
-    let mut cursor = windows_sys::Win32::Foundation::POINT { x: 0, y: 0 };
-    unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut cursor) };
-    let [left, top, right, bottom] = work_area(cursor.x, cursor.y).unwrap_or([0, 0, 1920, 1040]);
-    let (w, h) = (SIZE[0], SIZE[1].min((bottom - top) as f32 / scale - 56.0));
-    let x = right as f32 / scale - w - 12.0;
-    let y = bottom as f32 / scale - h - 44.0;
-    let _ = left;
-    ([w, h], [x, y])
-}
-
-fn system_scale() -> f32 {
-    (unsafe { windows_sys::Win32::UI::HiDpi::GetDpiForSystem() } as f32 / 96.0).max(1.0)
-}
-
-/// The screen area without the taskbar at a point – `None` if no screen is there.
-fn work_area(x: i32, y: i32) -> Option<[i32; 4]> {
-    use windows_sys::Win32::Foundation::POINT;
-    use windows_sys::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONULL, MONITORINFO, MonitorFromPoint};
-    unsafe {
-        let monitor = MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONULL);
-        if monitor.is_null() {
-            return None;
-        }
-        let mut info: MONITORINFO = std::mem::zeroed();
-        info.cbSize = size_of::<MONITORINFO>() as u32;
-        if GetMonitorInfoW(monitor, &mut info) == 0 {
-            return None;
-        }
-        let r = info.rcWork;
-        Some([r.left, r.top, r.right, r.bottom])
-    }
+    ui::bottom_right(SIZE)
 }
 
 /// How long a clicked privacy switch is shown before the monitor's word counts again.
