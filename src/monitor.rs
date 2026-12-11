@@ -145,6 +145,10 @@ pub fn run(rt: &Runtime<Monitor>) {
             Ok(b) => {
                 if let Err(why) = session(rt, &b) {
                     app::log(&format!("the Rust monitor stopped reading: {why}"));
+                    if b.hung() {
+                        drop(b);
+                        bridge::end();
+                    }
                     publish(rt, report(Phase::Failed, t!("message.bridge_lost", why = why)));
                     rt.sleep(RETRY);
                 }
@@ -163,7 +167,8 @@ pub fn run(rt: &Runtime<Monitor>) {
     }
 }
 
-/// One connection to the bridge: open, then read round after round. `Err` when the bridge failed.
+/// One connection to the bridge: open, then read round after round. `Err` when the bridge failed. However it ends,
+/// every fan is handed back and the logs are saved.
 fn session(rt: &Runtime<Monitor>, b: &Bridge) -> Result<(), String> {
     let opened = b.ask(json!({"cmd": "open", "groups": sensors::FAST_GROUPS}))?;
     if opened["elevated"].as_bool() != Some(true) {
@@ -182,6 +187,10 @@ fn session(rt: &Runtime<Monitor>, b: &Bridge) -> Result<(), String> {
     let mut efficiency = None;
     let result = loop {
         if !wanted(rt) {
+            break Ok(());
+        }
+        // "Set up" and "Uninstall" end the bridge's task: first the fans back and the logs saved – `run` does the order.
+        if rt.with(|p, _| p.orders.iter().any(|o| matches!(o, crate::Order::SetUp | crate::Order::Remove))) {
             break Ok(());
         }
         crate::do_orders(rt);
@@ -218,13 +227,22 @@ fn session(rt: &Runtime<Monitor>, b: &Bridge) -> Result<(), String> {
             }
             _ => json!({"cmd": "read", "types": types}),
         };
-        let reading = Reading::parse(&b.ask(command)?);
+        // No `?` in this loop: an error ends it with `break`, so that the fans and the logs are seen to below.
+        let reading = match b.ask(command) {
+            Ok(answer) => Reading::parse(&answer),
+            Err(why) => break Err(why),
+        };
         if !later {
             // The taskbar has its values; now the rest – the bridge goes on answering meanwhile.
-            b.ask(json!({"cmd": "open", "groups": sensors::LATER_GROUPS}))?;
+            if let Err(why) = b.ask(json!({"cmd": "open", "groups": sensors::LATER_GROUPS})) {
+                break Err(why);
+            }
             later = true;
         } else if !complete && !reading.opening {
-            let all = Reading::parse(&b.ask(json!({"cmd": "read"}))?);
+            let all = match b.ask(json!({"cmd": "read"})) {
+                Ok(answer) => Reading::parse(&answer),
+                Err(why) => break Err(why),
+            };
             controller.items = all.fans();
             battery = all.devices().iter().any(|d| d == "battery");
             present = Some(all.devices());

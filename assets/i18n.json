@@ -299,6 +299,10 @@
     "de": "Die Brücke hat die Verbindung beendet.",
     "en": "The bridge closed the connection."
   },
+  "bridge.hung": {
+    "de": "{seconds} s ohne Antwort",
+    "en": "no answer for {seconds} s"
+  },
   "bridge.task_description": {
     "de": "Startet die Brücke des Hardware Monitors zu LibreHardwareMonitor mit Admin-Rechten (Windows Toolbox). Kein Auslöser – nur der Hardware Monitor startet sie.",
     "en": "Starts the Hardware Monitor's bridge to LibreHardwareMonitor with admin rights (Windows Toolbox). No trigger – only the Hardware Monitor starts it."

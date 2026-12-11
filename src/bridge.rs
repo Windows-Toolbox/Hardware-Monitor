@@ -2,7 +2,9 @@
 //! "Set up" puts it with LHM into the protected folder and registers the task that starts it without a prompt
 //! (`kit::setup`); this module starts it, connects and asks it things – one JSON object per line.
 
-use std::sync::Arc;
+use std::os::windows::process::CommandExt;
+use std::process::{Command, Stdio};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use kit::ipc::{self, Conn};
@@ -16,6 +18,9 @@ const PIPE: &str = "hardware_monitor.bridge";
 pub const EXE: &str = "LhmBridge.exe";
 /// From the task's start to an open pipe: .NET and the bridge itself (M0: 0.7–1 s).
 const CONNECT_WAIT: Duration = Duration::from_secs(15);
+/// The longest wait for one answer. The bridge answers in well under a second; the first `open` and `drives` take a
+/// few. Longer means it hangs (in LHM or a driver): the taskbar and the fan control would freeze with it.
+const ANSWER_WAIT: Duration = Duration::from_secs(30);
 
 /// The pinned LibreHardwareMonitor – `lhm.json`, which `build.ps1` reads too.
 fn lhm() -> Value {
@@ -37,11 +42,61 @@ pub fn steps() -> Vec<Step> {
 /// A connection to the running bridge. It ends when this is dropped.
 pub struct Bridge {
     conn: Arc<Conn>,
+    watch: Arc<Watch>,
+    wait: Duration,
+}
+
+/// The watchdog's side of a `Bridge`: by when the answer must be there. A thread of its own cancels the waiting
+/// when that time has passed – from then on the connection is `hung` and every `ask` fails at once.
+#[derive(Default)]
+struct Watch {
+    state: Mutex<Watched>,
+    wake: Condvar,
+}
+
+#[derive(Default)]
+struct Watched {
+    deadline: Option<Instant>,
+    hung: bool,
+    ended: bool,
+}
+
+impl Watch {
+    fn lock(&self) -> MutexGuard<'_, Watched> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Sets (or clears) the deadline; `true` if the connection hangs.
+    fn set(&self, deadline: Option<Instant>) -> bool {
+        let mut w = self.lock();
+        w.deadline = deadline;
+        self.wake.notify_all();
+        w.hung
+    }
+
+    /// The watchdog thread, until the `Bridge` is dropped.
+    fn run(&self, conn: &Conn) {
+        let mut w = self.lock();
+        while !w.ended {
+            w = match w.deadline {
+                None => self.wake.wait(w).unwrap_or_else(|e| e.into_inner()),
+                Some(d) if Instant::now() < d => self.wake.wait_timeout(w, d - Instant::now()).unwrap_or_else(|e| e.into_inner()).0,
+                // Past it: cancel the waiting – again each second, in case the read had not begun yet.
+                Some(_) => {
+                    w.hung = true;
+                    conn.close();
+                    self.wake.wait_timeout(w, Duration::from_secs(1)).unwrap_or_else(|e| e.into_inner()).0
+                }
+            };
+        }
+    }
 }
 
 impl Drop for Bridge {
     fn drop(&mut self) {
         self.conn.close();
+        self.watch.lock().ended = true;
+        self.watch.wake.notify_all();
     }
 }
 
@@ -52,19 +107,46 @@ impl Bridge {
             return Err(kit::t!("bridge.no_task"));
         }
         let conn = ipc::connect_wait(PIPE, CONNECT_WAIT).map_err(|_| kit::t!("bridge.no_answer"))?;
-        Ok(Bridge { conn })
+        Ok(Bridge::over(conn, ANSWER_WAIT))
     }
 
-    /// One command, its answer. An answer of type "error" is an `Err` with its message.
+    /// A bridge on a connection that is open, waiting at most `wait` for each answer.
+    fn over(conn: Arc<Conn>, wait: Duration) -> Bridge {
+        let watch = Arc::new(Watch::default());
+        let (c, w) = (conn.clone(), watch.clone());
+        std::thread::spawn(move || w.run(&c));
+        Bridge { conn, watch, wait }
+    }
+
+    /// The bridge did not answer in time: it hangs, and only ending it (`end`) gives a working one again.
+    pub fn hung(&self) -> bool {
+        self.watch.lock().hung
+    }
+
+    /// One command, its answer. An answer of type "error" is an `Err` with its message; no answer within
+    /// `ANSWER_WAIT` is one too, and the connection is of no use any more (`hung`).
     pub fn ask(&self, command: Value) -> Result<Value, String> {
-        self.conn.send_line(&command.to_string()).map_err(|e| e.to_string())?;
-        let line = self.conn.read_line().ok_or_else(|| kit::t!("bridge.gone"))?;
-        let answer: Value = serde_json::from_str(&line).map_err(|e| e.to_string())?;
+        let hung = || kit::t!("bridge.hung", seconds = self.wait.as_secs());
+        if self.watch.set(Some(Instant::now() + self.wait)) {
+            return Err(hung());
+        }
+        let line = self.conn.send_line(&command.to_string()).map_err(|e| e.to_string()).and_then(|()| self.conn.read_line().ok_or_else(|| kit::t!("bridge.gone")));
+        if self.watch.set(None) {
+            return Err(hung());
+        }
+        let answer: Value = serde_json::from_str(&line?).map_err(|e| e.to_string())?;
         match answer["type"].as_str() {
             Some("error") => Err(answer["message"].as_str().unwrap_or("?").to_string()),
             _ => Ok(answer),
         }
     }
+}
+
+/// Ends a bridge that hangs, so that the next `start` gets a new one – the task starts no second copy while one runs.
+pub fn end() {
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let status = Command::new("schtasks.exe").args(["/end", "/tn", &setup::task_name(ID)]).creation_flags(CREATE_NO_WINDOW).stdout(Stdio::null()).stderr(Stdio::null()).status();
+    kit::app::log(&format!("the bridge hung and was ended: {status:?}"));
 }
 
 /// The test on the page: start, open CPU and GPU, read once, close. A line about what came back.
@@ -94,4 +176,38 @@ pub fn test() -> Result<String, String> {
         admin = if opened["elevated"].as_bool() == Some(true) { kit::t!("bridge.test.admin") } else { kit::t!("bridge.test.no_admin") },
         version = opened["version"].as_str().unwrap_or("?"),
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use kit::ipc::Server;
+
+    /// A pretend bridge on a pipe of its own: answers the first command, then reads and keeps quiet.
+    fn quiet_after_one(id: &'static str) -> Bridge {
+        let server = Server::bind(id).unwrap();
+        std::thread::spawn(move || {
+            let conn = server.accept().unwrap();
+            conn.read_line();
+            conn.send_line(r#"{"type":"ok"}"#).unwrap();
+            while conn.read_line().is_some() {}
+        });
+        Bridge::over(ipc::connect_wait(id, Duration::from_secs(5)).unwrap(), Duration::from_millis(300))
+    }
+
+    #[test]
+    fn a_bridge_that_hangs_does_not_hang_the_monitor() {
+        kit::texts!();
+        let b = quiet_after_one("hm_test_bridge_hangs");
+        assert_eq!(b.ask(json!({"cmd": "read"})).unwrap()["type"], "ok");
+        assert!(!b.hung());
+        let asked = Instant::now();
+        assert!(b.ask(json!({"cmd": "read"})).is_err(), "no answer is an error");
+        assert!(asked.elapsed() < Duration::from_secs(3), "after the wait, not forever: {:?}", asked.elapsed());
+        assert!(b.hung());
+        // From then on at once – the fans are handed back without waiting again for each.
+        let asked = Instant::now();
+        assert!(b.ask(json!({"cmd": "release", "ids": []})).is_err());
+        assert!(asked.elapsed() < Duration::from_millis(100));
+    }
 }
