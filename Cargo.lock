@@ -2988,6 +2988,7 @@ name = "toolbox-kit"
 version = "0.1.0"
 dependencies = [
  "ed25519-dalek",
+ "eframe",
  "egui",
  "miniz_oxide 0.9.1",
  "serde",
