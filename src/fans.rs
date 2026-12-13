@@ -12,7 +12,8 @@
 //!   - No temperature (sensor gone) or an error → the fan is handed back to the card or the BIOS.
 //!   - When the monitor ends – or crashes – the bridge loses its connection and hands every fan back itself.
 //!   - Hysteresis: a fan only slows down again once the temperature has dropped HYSTERESIS °C below the value at
-//!     which it was last sped up – otherwise it would hum up and down with every degree.
+//!     which it was last sped up – otherwise it would hum up and down with every degree. Only on a curve, and only
+//!     while its settings stay the same: a value the user sets (fixed, or a changed curve) counts at once.
 
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -119,6 +120,8 @@ pub struct State {
     time: Option<Instant>,
     /// "hot", "no_temperature", "error", "boost".
     pub note: Option<String>,
+    /// The settings `pct` was chosen with – changed ones are no case for the hysteresis.
+    config: Option<Config>,
 }
 
 /// What the controller asks the bridge to do.
@@ -163,7 +166,7 @@ impl Controller {
                     match fans.set(&item.control_ids, pct) {
                         Ok(()) => {
                             kit::app::log(&format!("fan control: {} boosted ({pct} %)", item.name));
-                            *state = State { software: true, pct: Some(pct), temp: None, time: Some(now), note: Some("boost".into()) };
+                            *state = State { software: true, pct: Some(pct), temp: None, time: Some(now), note: Some("boost".into()), config: None };
                         }
                         Err(e) => {
                             kit::app::log(&format!("fan {} could not be boosted: {e}", item.name));
@@ -205,7 +208,9 @@ impl Controller {
             };
             let mut target = target.clamp(item.minimum, item.maximum.max(item.minimum)).round();
             let last = state.pct;
-            if let (Some(last), Some(reference)) = (last, state.temp)
+            let settled = c.mode == "curve" && state.config.as_ref() == Some(&c);
+            if settled
+                && let (Some(last), Some(reference)) = (last, state.temp)
                 && target < last
                 && temp > reference - HYSTERESIS
             {
@@ -220,7 +225,7 @@ impl Controller {
                         if !state.software {
                             kit::app::log(&format!("fan control: {} taken over ({target} % at {temp:.0} °C)", item.name));
                         }
-                        *state = State { software: true, pct: Some(target), temp: Some(reference), time: Some(now), note: state.note.clone() };
+                        *state = State { software: true, pct: Some(target), temp: Some(reference), time: Some(now), note: state.note.clone(), config: Some(c.clone()) };
                     }
                     Err(e) => {
                         kit::app::log(&format!("fan {} could not be set to {target} %: {e}", item.name));
@@ -340,6 +345,25 @@ mod tests {
         // Back to auto: nothing more to do.
         c.apply(&mut fake, &config(json!({"mode": "auto"})), (None, Some(60.0)), hot, t0 + INTERVAL * 5);
         assert!(!c.wanted(&config(json!({"mode": "auto"}))));
+    }
+
+    #[test]
+    fn a_value_the_user_sets_counts_at_once() {
+        let mut c = Controller { items: vec![gpu()], ..Default::default() };
+        let mut fake = Fake::default();
+        let (t0, hot) = (Instant::now(), (90.0, 83.0));
+        // Fixed at 100 %, then back to 34 % at the same temperature: 34 %, not held at 100 by the hysteresis.
+        c.apply(&mut fake, &config(json!({"mode": "fixed", "fixed": 100})), (None, Some(43.0)), hot, t0);
+        assert_eq!(fake.set.last().unwrap().1, 100.0);
+        c.apply(&mut fake, &config(json!({"mode": "fixed", "fixed": 34})), (None, Some(43.0)), hot, t0 + INTERVAL);
+        assert_eq!(fake.set.last().unwrap().1, 34.0);
+        // A curve made lower: at once too.
+        let high = config(json!({"mode": "curve", "source": "gpu", "curve": [[40, 80], [80, 100]]}));
+        c.apply(&mut fake, &high, (None, Some(60.0)), hot, t0 + INTERVAL * 2);
+        assert_eq!(fake.set.last().unwrap().1, 90.0);
+        let low = config(json!({"mode": "curve", "source": "gpu", "curve": [[40, 30], [80, 70]]}));
+        c.apply(&mut fake, &low, (None, Some(60.0)), hot, t0 + INTERVAL * 3);
+        assert_eq!(fake.set.last().unwrap().1, 50.0);
     }
 
     #[test]
