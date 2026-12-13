@@ -11,6 +11,8 @@ use kit::ipc::{self, Conn};
 use kit::setup::{self, Step};
 use serde_json::{Value, json};
 
+use crate::sensors;
+
 /// The program's id – the protected folder and the task are named after it.
 pub const ID: &str = "hardware_monitor";
 /// The bridge's pipe (`Pipe` in `bridge\LhmBridge.cs`), as `kit::ipc` names it: `windows-toolbox.<this>`.
@@ -149,12 +151,20 @@ pub fn end() {
     kit::app::log(&format!("the bridge hung and was ended: {status:?}"));
 }
 
-/// The test on the page: start, open CPU and GPU, read once, close. A line about what came back.
-pub fn test() -> Result<String, String> {
+/// The test on the page: read CPU and GPU once; a line about what came back. While the monitor runs it goes over its
+/// connection (`running`: the bridge and its answer to the first `open`) – the bridge takes only one, so a second
+/// would wait in vain and hold up the taskbar and the fans. Else: start, open, read, close.
+pub fn test(running: Option<(&Bridge, &Value)>) -> Result<String, String> {
     let started = Instant::now();
-    let bridge = Bridge::start()?;
-    let opened = bridge.ask(json!({"cmd": "open", "groups": ["IsCpuEnabled", "IsGpuEnabled"]}))?;
-    let values = bridge.ask(json!({"cmd": "read"}))?;
+    let types: Vec<&str> = ["cpu", "gpu"].iter().flat_map(|d| sensors::types(d)).copied().collect();
+    let read = json!({"cmd": "read", "types": types});
+    let (opened, values) = match running {
+        Some((bridge, opened)) => (opened.clone(), bridge.ask(read)?),
+        None => {
+            let bridge = Bridge::start()?;
+            (bridge.ask(json!({"cmd": "open", "groups": sensors::FAST_GROUPS}))?, bridge.ask(read)?)
+        }
+    };
     let hardware = values["hardware"].as_array().cloned().unwrap_or_default();
     let count: usize = hardware.iter().map(|h| h["sensors"].as_array().map_or(0, Vec::len)).sum();
     let temp = |kind: &str, names: &[&str]| -> Option<f64> {
@@ -193,6 +203,26 @@ mod tests {
             while conn.read_line().is_some() {}
         });
         Bridge::over(ipc::connect_wait(id, Duration::from_secs(5)).unwrap(), Duration::from_millis(300))
+    }
+
+    /// "Test" while the monitor runs: one question over the connection that is there.
+    #[test]
+    fn the_test_uses_the_connection_of_the_running_monitor() {
+        kit::texts!();
+        let server = Server::bind("hm_test_bridge_test").unwrap();
+        let asked = std::thread::spawn(move || {
+            let conn = server.accept().unwrap();
+            let line = conn.read_line().unwrap();
+            conn.send_line(r#"{"type":"values","opening":false,"hardware":[{"type":"Cpu","sensors":[{"type":"Temperature","name":"Core (Tctl/Tdie)","value":51.6}]},{"type":"GpuNvidia","sensors":[{"type":"Temperature","name":"GPU Core","value":40.0},{"type":"Load","name":"GPU Core","value":3.0}]}]}"#).unwrap();
+            line
+        });
+        let b = Bridge::over(ipc::connect_wait("hm_test_bridge_test", Duration::from_secs(5)).unwrap(), Duration::from_secs(5));
+        let line = test(Some((&b, &json!({"type": "ok", "elevated": true, "version": "0.9.6.0"})))).unwrap();
+        for part in ["52 °C", "40 °C", "0.9.6.0", "3 "] {
+            assert!(line.contains(part), "{part}: {line}");
+        }
+        let asked: Value = serde_json::from_str(&asked.join().unwrap()).unwrap();
+        assert_eq!(asked, json!({"cmd": "read", "types": ["Cpu", "GpuNvidia", "GpuAmd", "GpuIntel"]}));
     }
 
     #[test]

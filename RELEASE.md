@@ -13,7 +13,11 @@ The monitor itself runs without admin rights.
 
 - **The power logs survive a power cut:** a log is only put in place once it is really on the disk, so there is
   always a complete one. A log that still cannot be read is no longer overwritten – it is put aside as
-  `….broken-<time>.json` and `log.txt` says so.
+  `….broken-<time>.json` and `log.txt` says so. One that is only locked for a moment is simply read again.
+- **The settings and fan curves are just as safe:** a settings file that is locked or broken at the start is no longer
+  overwritten with the defaults.
+- **"Test" works while the monitor runs.** Before, it failed and held up the temperatures and the fans for 15 s.
+- **A smart plug that does not answer no longer slows down the monitor** – the temperatures and the fans go on.
 - **Power tab:** "everything else at the plug" is teal now. Days and hours when the PC was off show the plug's
   standby in light grey, with their own legend entry and hover text.
 - **The monitor draws its tray icons itself**, with and without the Toolbox – so they stay where you dragged them

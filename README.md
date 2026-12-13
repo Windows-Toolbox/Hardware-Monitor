@@ -40,7 +40,8 @@ What is yours lies in `dist\data\`: `settings.json` (settings, fan curves, the w
 CPU + GPU); a log of version 1 is discarded at the next start. The logs are saved every 5 minutes, the last hour
 once a minute, and all three when the monitor ends – also when Windows shuts down; only a crash or a power cut
 loses the time since (the plug's counter brings back its energy). A file is put in place only once it is on the
-disk; one that cannot be read anyway is put aside as `<name>.broken-<time>.json`, never overwritten.
+disk; one that cannot be read anyway is put aside as `<name>.broken-<time>.json`, never overwritten. One that
+another program has locked (a virus scanner, a backup) is tried again for 2 s first.
 
 ## Removing it
 
@@ -121,6 +122,9 @@ into a signed zip and publishes it as a GitHub release (the version from `Cargo.
   "60 minutes" per minute in W (the last hour is saved once a minute and outlasts a restart); with lines, the running period's
   point stands where it is expected to end (dashed) – too early in it, it is left out, so a new hour does not pull
   the lines down
+- ◐ 2026-12-12, covered by tests, not tried in the running program yet: **Test** while the monitor runs goes over its
+  connection (before, it always failed and held up the taskbar and the fans for 15 s); the smart plug is read on a
+  thread of its own, so one that does not answer holds up nothing (to try: pull it or its Wi-Fi for a minute)
 - ◐ A fresh PC from the release zip alone
 
 ## Later

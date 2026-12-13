@@ -19,9 +19,11 @@
 //! the plug counted on, and that time's energy is spread evenly over its hours.
 
 use std::collections::BTreeMap;
+use std::io::ErrorKind;
 use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use kit::file;
 use serde_json::{Value, json};
 
 const SAVE_EVERY: Duration = Duration::from_secs(300);
@@ -77,55 +79,71 @@ fn read_hours(v: &Value) -> Hours {
     hours
 }
 
-/// A file's content – and whether it is of an older version (then it goes at the next save). A file that is there
-/// but cannot be read (a power cut while it was written) is not overwritten by the next save: it is put aside as
-/// `<name>.broken-<time>.json`, so something is left to rescue.
-fn read_file(file: &PathBuf) -> (Value, bool) {
-    let v = match std::fs::read_to_string(file) {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Value::Null,
-        read => match read.map_err(|e| e.to_string()).and_then(|s| serde_json::from_str::<Value>(&s).map_err(|e| e.to_string())) {
-            Ok(v) if v.is_object() => v,
-            Ok(_) => put_aside(file, "not an object"),
-            Err(why) => put_aside(file, &why),
-        },
-    };
-    let old = !v.is_null() && v["version"].as_u64() != Some(VERSION);
-    if old {
-        kit::app::log(&format!("{} is of an older version – it is discarded", file.display()));
+/// A log's file. One that is there but cannot be read (half written, or locked by another program) is never
+/// overwritten: it is put aside as `<name>.broken-<time>.json`, so something is left to rescue.
+struct LogFile {
+    path: PathBuf,
+    /// Why the file that is there could not be read – it has to be put aside before anything is written.
+    unread: Option<String>,
+}
+
+impl LogFile {
+    /// The content – and whether it is of an older version (then it goes at the next save).
+    fn read(path: PathBuf) -> (LogFile, Value, bool) {
+        let mut log = LogFile { path, unread: None };
+        let v = match file::read(&log.path) {
+            Err(e) if e.kind() == ErrorKind::NotFound => Value::Null,
+            read => match read.map_err(|e| e.to_string()).and_then(|s| serde_json::from_str::<Value>(&s).map_err(|e| e.to_string())) {
+                Ok(v) if v.is_object() => v,
+                other => {
+                    log.unread = Some(other.err().unwrap_or_else(|| "not an object".into()));
+                    log.put_aside();
+                    Value::Null
+                }
+            },
+        };
+        let old = !v.is_null() && v["version"].as_u64() != Some(VERSION);
+        if old {
+            kit::app::log(&format!("{} is of an older version – it is discarded", log.path.display()));
+        }
+        (log, v, old)
     }
-    (v, old)
-}
 
-fn put_aside(file: &PathBuf, why: &str) -> Value {
-    let stem = file.file_stem().unwrap_or_default().to_string_lossy();
-    let aside = file.with_file_name(format!("{stem}.broken-{}.json", minute_key(SystemTime::now()).replace(':', "-")));
-    let done = match std::fs::rename(file, &aside) {
-        Ok(()) => format!("put aside as {}", aside.display()),
-        Err(e) => format!("could not be put aside: {e}"),
-    };
-    kit::app::log(&format!("{} cannot be read ({why}) – {done}; the log starts anew", file.display()));
-    Value::Null
-}
+    /// `true`: nothing unread is in the way (any more).
+    fn put_aside(&mut self) -> bool {
+        let Some(why) = &self.unread else { return true };
+        match file::put_aside(&self.path, why) {
+            Ok(()) => self.unread = None,
+            Err(e) => kit::app::log(&e.to_string()),
+        }
+        self.unread.is_none()
+    }
 
-/// Writes a new file next to the old one, waits until it is really on the disk, and only then puts it in its place:
-/// after a power cut there is always the old file or the new one, complete – never half of one.
-fn write(file: &PathBuf, v: &Value) {
-    use std::io::Write;
-    let tmp = file.with_extension("tmp");
-    let ok = std::fs::File::create(&tmp)
-        .and_then(|mut f| {
-            f.write_all(v.to_string().as_bytes())?;
-            f.sync_all()
-        })
-        .and_then(|()| std::fs::rename(&tmp, file));
-    if let Err(e) = ok {
-        kit::app::log(&format!("{} could not be saved: {e}", file.display()));
+    /// After a power cut there is the old file or the new one, complete (`kit::file::write`). `false`: not saved.
+    fn write(&mut self, v: &Value) -> bool {
+        if !self.put_aside() {
+            return false;
+        }
+        let ok = file::write(&self.path, v.to_string().as_bytes());
+        if let Err(e) = &ok {
+            kit::app::log(&format!("{} could not be saved: {e}", self.path.display()));
+        }
+        ok.is_ok()
+    }
+
+    /// "Delete all saved data": whatever is there goes, read or not.
+    fn delete(&mut self) -> bool {
+        let gone = !self.path.exists() || std::fs::remove_file(&self.path).is_ok();
+        if gone {
+            self.unread = None;
+        }
+        gone
     }
 }
 
 /// The estimate's log.
 pub struct EnergyLog {
-    file: PathBuf,
+    file: LogFile,
     pub hours: Hours,
     last: Option<Instant>,
     saved: Instant,
@@ -134,7 +152,7 @@ pub struct EnergyLog {
 
 impl EnergyLog {
     pub fn load(file: PathBuf) -> EnergyLog {
-        let (v, old) = read_file(&file);
+        let (file, v, old) = LogFile::read(file);
         EnergyLog { file, hours: read_hours(&v), last: None, saved: Instant::now(), dirty: old }
     }
 
@@ -165,9 +183,8 @@ impl EnergyLog {
         if !self.dirty {
             return;
         }
-        self.dirty = false;
         self.saved = Instant::now();
-        write(&self.file, &json!({"version": VERSION, "hours": self.hours}));
+        self.dirty = !self.file.write(&json!({"version": VERSION, "hours": self.hours}));
     }
 
     /// Deletes everything logged – in memory and the file.
@@ -175,7 +192,7 @@ impl EnergyLog {
         self.hours.clear();
         self.dirty = false;
         self.last = None;
-        !self.file.exists() || std::fs::remove_file(&self.file).is_ok()
+        self.file.delete()
     }
 }
 
@@ -192,7 +209,7 @@ pub fn minute_key(t: SystemTime) -> String {
 #[derive(Default)]
 pub struct MinuteLog {
     /// None: kept in memory only (tests).
-    file: Option<PathBuf>,
+    file: Option<LogFile>,
     pub estimate: Hours,
     pub plug: Hours,
     last: Option<Instant>,
@@ -206,7 +223,7 @@ impl MinuteLog {
 
     /// The minutes saved last time – those of the last hour.
     pub fn load(file: PathBuf) -> MinuteLog {
-        let (v, _) = read_file(&file);
+        let (file, v, _) = LogFile::read(file);
         let read = |part: &str| read_hours(&json!({"version": v["version"], "hours": v[part]}));
         let mut log = MinuteLog { estimate: read("estimate"), plug: read("plug"), file: Some(file), ..Default::default() };
         log.prune(SystemTime::now());
@@ -221,15 +238,15 @@ impl MinuteLog {
     }
 
     pub fn save(&mut self) {
-        let Some(file) = &self.file else { return };
-        write(file, &json!({"version": VERSION, "estimate": self.estimate, "plug": self.plug}));
+        let Some(file) = &mut self.file else { return };
+        file.write(&json!({"version": VERSION, "estimate": self.estimate, "plug": self.plug}));
         self.saved = Some(Instant::now());
     }
 
     pub fn delete_all(&mut self) -> bool {
         self.estimate.clear();
         self.plug.clear();
-        self.file.as_ref().is_none_or(|f| !f.exists() || std::fs::remove_file(f).is_ok())
+        self.file.as_mut().is_none_or(LogFile::delete)
     }
 
     pub fn add(&mut self, watts: f64, cpu_gpu: f64, plug: Option<f64>, now: Instant, at: SystemTime) {
@@ -262,7 +279,7 @@ impl MinuteLog {
 
 /// The plug's log, from its counter.
 pub struct PlugLog {
-    file: PathBuf,
+    file: LogFile,
     pub hours: Hours,
     /// The last reading: (unix seconds, counter in kWh).
     last: Option<(f64, f64)>,
@@ -272,7 +289,7 @@ pub struct PlugLog {
 
 impl PlugLog {
     pub fn load(file: PathBuf) -> PlugLog {
-        let (v, old) = read_file(&file);
+        let (file, v, old) = LogFile::read(file);
         let last = if old { None } else { v["last"].as_array().and_then(|a| Some((a.first()?.as_f64()?, a.get(1)?.as_f64()?))) };
         PlugLog { file, hours: read_hours(&v), last, saved: Instant::now(), dirty: old }
     }
@@ -316,16 +333,15 @@ impl PlugLog {
         if !self.dirty {
             return;
         }
-        self.dirty = false;
         self.saved = Instant::now();
         let last = self.last.map(|(t, k)| json!([t, k])).unwrap_or(Value::Null);
-        write(&self.file, &json!({"version": VERSION, "hours": self.hours, "last": last}));
+        self.dirty = !self.file.write(&json!({"version": VERSION, "hours": self.hours, "last": last}));
     }
 
     pub fn delete_all(&mut self) -> bool {
         self.hours.clear();
         self.dirty = self.last.is_some();
-        !self.file.exists() || std::fs::remove_file(&self.file).is_ok()
+        self.file.delete()
     }
 }
 
@@ -695,6 +711,55 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         EnergyLog::load(file.clone());
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// Opened so that nobody else can read or rename it – what a virus scanner or a backup does for a moment.
+    fn lock(file: &PathBuf) -> std::fs::File {
+        use std::os::windows::fs::OpenOptionsExt;
+        std::fs::OpenOptions::new().read(true).share_mode(0).open(file).unwrap()
+    }
+
+    const ONE_HOUR: &str = r#"{"version":2,"hours":{"2026-11-06T14":[12.5,3600.0,5.0]}}"#;
+
+    #[test]
+    fn a_log_locked_for_a_moment_is_read_all_the_same() {
+        let dir = temp("locked");
+        let file = dir.join("hardware_monitor_energy.json");
+        std::fs::write(&file, ONE_HOUR).unwrap();
+        let held = lock(&file);
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(400));
+            drop(held);
+        });
+        let log = EnergyLog::load(file.clone());
+        release.join().unwrap();
+        assert_eq!(log.hours.len(), 1);
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "nothing put aside");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_log_that_stays_locked_is_never_overwritten() {
+        let dir = temp("locked-long");
+        let file = dir.join("hardware_monitor_energy.json");
+        std::fs::write(&file, ONE_HOUR).unwrap();
+        let held = lock(&file);
+        let mut log = EnergyLog::load(file.clone());
+        assert!(log.hours.is_empty());
+        let (t0, at) = (Instant::now(), SystemTime::now());
+        log.add(100.0, 40.0, t0, at);
+        log.add(100.0, 40.0, t0 + Duration::from_secs(18), at);
+        log.save(); // still locked: nothing is written, nothing is lost
+        assert!(log.dirty, "tried again at the next save");
+        drop(held);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), ONE_HOUR);
+        // Free again: the old log goes aside, the new one takes its place.
+        log.save();
+        let names: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().path()).collect();
+        let aside = names.iter().find(|p| p.to_string_lossy().contains(".broken-")).expect("put aside");
+        assert_eq!((names.len(), std::fs::read_to_string(aside).unwrap().as_str()), (2, ONE_HOUR));
+        assert!(std::fs::read_to_string(&file).unwrap().contains(&hour_key(at)));
         std::fs::remove_dir_all(&dir).ok();
     }
 

@@ -387,6 +387,10 @@
     "de": "Wird gelesen, sobald der Monitor läuft.",
     "en": "Read as soon as the monitor runs."
   },
+  "plug.waiting": {
+    "de": "Warte auf die Steckdose …",
+    "en": "Waiting for the plug …"
+  },
   "plug.not_found": {
     "de": "Keine Steckdose im Heimnetz gefunden – ist „Modbus TCP“ in der Anker-App an? Es wird jede Minute neu gesucht.",
     "en": "No plug found on the home network – is “Modbus TCP” switched on in the Anker app? Looking again every minute."

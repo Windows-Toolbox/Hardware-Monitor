@@ -583,7 +583,7 @@ fn publish(rt: &Runtime<Monitor>, report: Report) {
 }
 
 /// Runs the page's orders: "Set up", "Uninstall", "Test", "Check again".
-fn do_orders(rt: &Runtime<Monitor>) {
+fn do_orders(rt: &Runtime<Monitor>, running: Option<(&bridge::Bridge, &Value)>) {
     let orders = rt.with(|p, _| std::mem::take(&mut p.orders));
     for order in orders {
         rt.changed();
@@ -597,7 +597,7 @@ fn do_orders(rt: &Runtime<Monitor>) {
                 Ok(()) => (t!("page.bridge.removed"), Health::Ok),
                 Err(why) => (t!("page.bridge.failed", why = why), Health::Bad),
             }),
-            Order::Test => Some(match bridge::test() {
+            Order::Test => Some(match bridge::test(running) {
                 Ok(line) => (line, Health::Ok),
                 Err(why) => (t!("page.bridge.failed", why = why), Health::Bad),
             }),
@@ -705,7 +705,7 @@ fn work(rt: Runtime<Monitor>) {
     loop {
         // While the program only serves its page, the worker looks after the page's orders only.
         while !rt.running() {
-            do_orders(&rt);
+            do_orders(&rt, None);
             rt.sleep(Duration::from_secs(3600));
         }
         rt.with(|p, _| p.running = true);

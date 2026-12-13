@@ -6,6 +6,7 @@
 //! and logs the power (`energy.rs`, `plug.rs`).
 
 use std::net::Ipv4Addr;
+use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant, SystemTime};
 
 use kit::app::{self, Runtime};
@@ -29,6 +30,9 @@ const HEALTH_EVERY: Duration = Duration::from_secs(10);
 const RETRY: Duration = Duration::from_secs(10);
 /// While no plug was found: the next look.
 const LOOK_AGAIN: Duration = Duration::from_secs(60);
+/// How long a round waits for the plug. It answers in a few milliseconds; one that does not (unplugged, no Wi-Fi)
+/// takes seconds to fail, and the taskbar and the fans must not wait for that.
+const PLUG_WAIT: Duration = Duration::from_millis(100);
 /// CPU blue, GPU green – the stripes under the numbers in the taskbar, as the Python version's icons had them.
 const STRIPE_CPU: u32 = 0x468cff;
 const STRIPE_GPU: u32 = 0x76b900;
@@ -58,10 +62,103 @@ pub struct PlugView {
     pub watts: Option<f64>,
 }
 
-/// The plug while the monitor runs: found (or given), connected, read.
+/// What a reading of the plug needs of the settings.
+#[derive(Debug, Clone, PartialEq, Default)]
+struct PlugQuestion {
+    /// "" = found by itself.
+    address: String,
+    /// The user's name for it, "" = its own.
+    name: String,
+}
+
+impl PlugQuestion {
+    fn of(s: &Settings) -> PlugQuestion {
+        PlugQuestion { address: s.plug_address.trim().to_string(), name: s.plug_name.trim().to_string() }
+    }
+}
+
+struct PlugAnswer {
+    /// The values and when they were read.
+    values: Option<(plug::Values, SystemTime)>,
+    view: PlugView,
+    /// The plug's own name.
+    name: String,
+}
+
+/// The plug on a thread of its own: each round asks, waits a moment, and otherwise goes on with what is known – the
+/// answer is taken in a later round. The thread ends with the reader.
+struct PlugReader {
+    questions: Sender<PlugQuestion>,
+    answers: Receiver<PlugAnswer>,
+    /// The question that has no answer yet.
+    open: Option<PlugQuestion>,
+    /// The address `view` is about.
+    address: String,
+    view: PlugView,
+    name: String,
+}
+
+impl PlugReader {
+    fn start() -> PlugReader {
+        let mut state = PlugState::new();
+        PlugReader::over(move |q| state.read(q))
+    }
+
+    fn over(mut read: impl FnMut(&PlugQuestion) -> PlugAnswer + Send + 'static) -> PlugReader {
+        let (questions, asked) = channel::<PlugQuestion>();
+        let (tell, answers) = channel();
+        std::thread::spawn(move || {
+            for q in asked {
+                if tell.send(read(&q)).is_err() {
+                    break;
+                }
+            }
+        });
+        PlugReader { questions, answers, open: None, address: String::new(), view: PlugReader::waiting(), name: String::new() }
+    }
+
+    fn waiting() -> PlugView {
+        PlugView { line: t!("plug.waiting"), health: Health::Unknown, watts: None }
+    }
+
+    /// One round. The values only when they are new – each reading is given once; what to show stays in `view`.
+    fn read(&mut self, q: PlugQuestion) -> Option<(plug::Values, SystemTime)> {
+        if self.address != q.address {
+            self.address = q.address.clone();
+            self.view = PlugReader::waiting();
+            self.name.clear();
+        }
+        let mut values = None;
+        if self.open.is_some()
+            && let Ok(answer) = self.answers.try_recv()
+        {
+            values = self.take(answer);
+        }
+        if self.open.is_none() && self.questions.send(q.clone()).is_ok() {
+            self.open = Some(q);
+            if let Ok(answer) = self.answers.recv_timeout(PLUG_WAIT) {
+                values = self.take(answer).or(values);
+            }
+        }
+        values
+    }
+
+    /// An answer about another address than the one wanted now is dropped.
+    fn take(&mut self, answer: PlugAnswer) -> Option<(plug::Values, SystemTime)> {
+        let asked = self.open.take()?;
+        if asked.address != self.address {
+            return None;
+        }
+        self.view = answer.view;
+        self.name = answer.name;
+        answer.values
+    }
+}
+
+/// The plug while the monitor runs: found (or given), connected, read – on the reader's thread.
 struct PlugState {
     plug: Option<Plug>,
-    pub name: String,
+    name: String,
     next_look: Option<Instant>,
     /// The address it was asked for ("" = found by itself).
     wanted: String,
@@ -73,8 +170,13 @@ impl PlugState {
     }
 
     /// One reading – finding the plug first if needed.
-    fn read(&mut self, s: &Settings) -> (Option<plug::Values>, PlugView) {
-        let wanted = s.plug_address.trim().to_string();
+    fn read(&mut self, q: &PlugQuestion) -> PlugAnswer {
+        let (values, view) = self.look(q);
+        PlugAnswer { values: values.map(|v| (v, SystemTime::now())), view, name: self.name.clone() }
+    }
+
+    fn look(&mut self, q: &PlugQuestion) -> (Option<plug::Values>, PlugView) {
+        let wanted = q.address.clone();
         if wanted != self.wanted {
             *self = PlugState { wanted: wanted.clone(), ..PlugState::new() };
         }
@@ -98,7 +200,7 @@ impl PlugState {
             app::log(&format!("smart plug: {} at {ip}", self.name));
             self.plug = Some(p);
         }
-        let name = if s.plug_name.trim().is_empty() { self.name.clone() } else { s.plug_name.trim().to_string() };
+        let name = if q.name.is_empty() { self.name.clone() } else { q.name.clone() };
         let p = self.plug.as_mut().expect("there");
         match p.values() {
             Ok(v) => {
@@ -135,7 +237,7 @@ fn wanted(rt: &Runtime<Monitor>) -> bool {
 pub fn run(rt: &Runtime<Monitor>) {
     publish(rt, Report::starting());
     while wanted(rt) {
-        crate::do_orders(rt);
+        crate::do_orders(rt, None);
         if !setup::pending(bridge::ID, &bridge::steps()).is_empty() {
             publish(rt, report(Phase::NotSetUp, t!("message.bridge_not_set_up")));
             rt.sleep(Duration::from_secs(5));
@@ -178,7 +280,7 @@ fn session(rt: &Runtime<Monitor>, b: &Bridge) -> Result<(), String> {
     let mut energy = EnergyLog::load(app::data_dir().join(ENERGY_FILE));
     let mut plug_log = PlugLog::load(app::data_dir().join(PLUG_FILE));
     let mut minutes = MinuteLog::load(app::data_dir().join(MINUTES_FILE));
-    let mut plug = PlugState::new();
+    let mut plug: Option<PlugReader> = None;
     let mut controller = Controller::default();
     let (mut later, mut complete, mut battery) = (false, false, false);
     let mut present: Option<Vec<String>> = None;
@@ -193,7 +295,7 @@ fn session(rt: &Runtime<Monitor>, b: &Bridge) -> Result<(), String> {
         if rt.with(|p, _| p.orders.iter().any(|o| matches!(o, crate::Order::SetUp | crate::Order::Remove))) {
             break Ok(());
         }
-        crate::do_orders(rt);
+        crate::do_orders(rt, Some((b, &opened)));
         for id in rt.with(|p, _| std::mem::take(&mut p.fan_boosts)) {
             controller.boost(&id, Instant::now());
         }
@@ -264,9 +366,13 @@ fn session(rt: &Runtime<Monitor>, b: &Bridge) -> Result<(), String> {
         } else {
             energy.pause();
         }
-        let (values, plug_view) = if s.plug { plug.read(&s) } else { (None, PlugView::default()) };
-        if let (Some(v), true) = (&values, s.energy_logging) {
-            plug_log.add(v.kwh, at);
+        if !s.plug {
+            plug = None;
+        }
+        let values = s.plug.then(|| plug.get_or_insert_with(PlugReader::start).read(PlugQuestion::of(&s))).flatten();
+        let (plug_view, plug_own_name) = plug.as_ref().map(|p| (p.view.clone(), p.name.clone())).unwrap_or_default();
+        if let (Some((v, read_at)), true) = (&values, s.energy_logging) {
+            plug_log.add(v.kwh, *read_at);
         }
         if s.energy_logging {
             minutes.add(estimate, reading.cpu_power().unwrap_or(0.0) + gpu_power.unwrap_or(0.0), plug_view.watts, now, at);
@@ -283,7 +389,7 @@ fn session(rt: &Runtime<Monitor>, b: &Bridge) -> Result<(), String> {
         let summary = summary(&s, estimate, cpu_gpu, plug_view.watts, &energy, &plug_log);
         let fan_info = controller.items.iter().map(|i| (s.fan_names.get(&i.id).cloned().unwrap_or_else(|| i.name.clone()), controller.state.get(&i.id).cloned().unwrap_or_default())).collect();
         rt.with(|p, _| p.fan_info = fan_info);
-        let plug_name = if s.plug_name.trim().is_empty() { plug.name.clone() } else { s.plug_name.trim().to_string() };
+        let plug_name = if s.plug_name.trim().is_empty() { plug_own_name } else { s.plug_name.trim().to_string() };
         let plug_watts = plug_view.watts;
         publish(rt, running_report(&s, cpu, has_gpu.then_some(gpu), summary, plug_view));
 
@@ -494,5 +600,47 @@ mod tests {
         // Without a GPU temperature (Intel onboard graphics): only the CPU; off: no live displays.
         let r = running_report(&Settings::default(), None, None, String::new(), PlugView::default());
         assert_eq!((r.temps.as_str(), r.live.len()), ("CPU –", 0));
+    }
+
+    /// A plug that takes long does not hold up the round; its answer comes in a later one, once.
+    #[test]
+    fn a_slow_plug_does_not_hold_up_the_monitor() {
+        kit::texts!();
+        let (go, wait) = channel::<()>();
+        let mut kwh = 0.0;
+        let mut r = PlugReader::over(move |q| {
+            wait.recv().ok();
+            kwh += 1.0;
+            let values = plug::Values { kwh, ..Default::default() };
+            PlugAnswer { values: Some((values, SystemTime::now())), view: PlugView { line: q.address.clone(), health: Health::Ok, watts: Some(5.0) }, name: "its own".into() }
+        });
+        let at = |address: &str| PlugQuestion { address: address.into(), ..Default::default() };
+        let counter = |v: Option<(plug::Values, SystemTime)>| v.map(|v| v.0.kwh);
+        // Nothing comes: the first round waits a moment, the next ones not at all.
+        let t = Instant::now();
+        assert_eq!(counter(r.read(at("a"))), None);
+        assert!(t.elapsed() < Duration::from_secs(1), "{:?}", t.elapsed());
+        assert_eq!((r.view.watts, r.view.health), (None, Health::Unknown));
+        let t = Instant::now();
+        for _ in 0..5 {
+            assert_eq!(counter(r.read(at("a"))), None);
+        }
+        assert!(t.elapsed() < PLUG_WAIT, "{:?}", t.elapsed());
+        // It answers: taken once, the view stays.
+        go.send(()).unwrap();
+        std::thread::sleep(Duration::from_millis(200));
+        assert_eq!(counter(r.read(at("a"))), Some(1.0));
+        assert_eq!((r.view.line.as_str(), r.name.as_str()), ("a", "its own"));
+        assert_eq!(counter(r.read(at("a"))), None);
+        assert_eq!(r.view.watts, Some(5.0));
+        // Another address meanwhile: the late answer about the old one counts for nothing.
+        go.send(()).unwrap();
+        std::thread::sleep(Duration::from_millis(200));
+        assert_eq!(counter(r.read(at("b"))), None);
+        assert_eq!((r.view.watts, r.name.as_str()), (None, ""));
+        go.send(()).unwrap();
+        std::thread::sleep(Duration::from_millis(200));
+        assert_eq!(counter(r.read(at("b"))), Some(3.0));
+        assert_eq!(r.view.line, "b");
     }
 }
