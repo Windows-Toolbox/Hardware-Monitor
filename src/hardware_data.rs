@@ -5,6 +5,11 @@
 //!
 //! Categories and fields are ids (e.g. "graphics_card", "vendor_id"); their names and explanations are texts
 //! (`hw.category.…`, `hw.field.…`, `hw.explain.…`), filled in when shown or copied.
+//!
+//! Besides WMI a few short additions that Windows gives without admin rights (`probe.rs`) and the Nvidia driver
+//! (`nvml.rs`): video memory and PCIe link of the card, the link of each drive (NVMe: PCIe, SATA: Gb/s), whether a
+//! network adapter is connected, the BIOS's age, the memory in total and whether XMP works. They stand behind the
+//! names in the overview and its copy (" · PCIe 4.0 x8") and as fields of their own in the details.
 
 use std::collections::{BTreeMap, HashMap};
 use std::os::windows::process::CommandExt;
@@ -14,23 +19,75 @@ use kit::t;
 use regex::Regex;
 use serde_json::{Map, Value};
 
+use crate::content::Level;
 use crate::energy::{fmt_date, num};
+use crate::nvml::{Facts, pcie_gen};
+use crate::probe::{Connection, Link};
 
 /// One device: its name and its fields (field id, value).
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct Device {
     pub name: String,
     pub fields: Vec<(String, String)>,
+    /// The short addition behind the name in the overview and its copy (" · 16 GB · PCIe 4.0 x8"), or "".
+    pub extra: String,
+    /// Fields whose value has a colour (a link at full speed, an old BIOS).
+    pub levels: Vec<(String, Level)>,
+    /// Not a device but the whole category ("Total" of the memory): first in the details, in the overview a line of
+    /// its own at the end – `extra` is that line.
+    pub summary: bool,
+}
+
+impl Device {
+    fn new(name: String, fields: Vec<(String, String)>) -> Device {
+        Device { name, fields, ..Default::default() }
+    }
+
+    /// The colour of a field's value, if it has one.
+    pub fn level(&self, field: &str) -> Option<Level> {
+        self.levels.iter().find(|(f, _)| f == field).map(|(_, l)| *l)
+    }
+
+    /// Puts a field behind the first of `after` that the device has (else at the end) – with a colour if given.
+    fn insert(&mut self, after: &[&str], field: &str, value: String, level: Option<Level>) {
+        let at = after.iter().find_map(|a| self.fields.iter().position(|(f, _)| f == a)).map_or(self.fields.len(), |i| i + 1);
+        self.fields.insert(at, (field.to_string(), value));
+        if let Some(l) = level {
+            self.levels.push((field.to_string(), l));
+        }
+    }
+
+    fn field(&self, field: &str) -> Option<&str> {
+        self.fields.iter().find(|(f, _)| f == field).map(|(_, v)| v.as_str())
+    }
+}
+
+/// What the additions come from besides WMI – gathered by `read`, given by the tests.
+#[derive(Debug, Clone, Default)]
+pub struct Probes {
+    /// The Nvidia card, from the driver.
+    pub gpu: Option<Facts>,
+    /// The PCIe link of each graphics card by its WMI `PNPDeviceID`.
+    pub pcie: HashMap<String, Link>,
+    /// The PCIe link of each NVMe drive by disk number.
+    pub disk_links: HashMap<u32, Link>,
+    /// The SATA speed of each SATA drive by disk number: (fastest supported, now) as SATA generations.
+    pub sata: HashMap<u32, (u32, u32)>,
+    /// Each network adapter's connection by its name.
+    pub connections: HashMap<String, Connection>,
+    /// "YYYY-MM-DD" – for the BIOS's age.
+    pub today: String,
 }
 
 /// All categories that have devices, in the order of `CATEGORIES`.
 pub type Data = Vec<(String, Vec<Device>)>;
 
-/// What the bridge read: the data and the computer's name.
+/// What the bridge read: the data and the computer's name – and the memory's speed for the RAM tab.
 #[derive(Debug, Clone, PartialEq)]
 pub struct HardwareData {
     pub data: Data,
     pub computer: String,
+    pub speed: Option<Speed>,
 }
 
 /// Privacy mode: these fields (and the computer name when copying everything) are shown and copied as HIDDEN.
@@ -235,9 +292,9 @@ fn processors(rows: &[Row]) -> Vec<Device> {
             });
             let l3 = int(get(p, "L3CacheSize")).filter(|v| *v > 0);
             let clock = int(get(p, "MaxClockSpeed")).filter(|v| *v > 0);
-            Device {
-                name: clean(get(p, "Name")).unwrap_or_else(|| t!("hw.name.processor")),
-                fields: fields(vec![
+            Device::new(
+                clean(get(p, "Name")).unwrap_or_else(|| t!("hw.name.processor")),
+                fields(vec![
                     ("manufacturer", vendor),
                     ("cores_threads", Some(format!("{} / {}", get(p, "NumberOfCores"), get(p, "NumberOfLogicalProcessors")))),
                     ("base_clock", clock.map(|c| format!("{c} MHz"))),
@@ -245,7 +302,7 @@ fn processors(rows: &[Row]) -> Vec<Device> {
                     ("socket", clean(get(p, "SocketDesignation"))),
                     ("processor_id", clean(get(p, "ProcessorId"))),
                 ]),
-            }
+            )
         })
         .collect()
 }
@@ -267,7 +324,7 @@ fn gpu_kinds(gpus: &[Value]) -> HashMap<(String, String, String), String> {
         .collect()
 }
 
-fn graphics_cards(rows: &[Row], gpus: &[Value]) -> Vec<Device> {
+fn graphics_cards(rows: &[Row], gpus: &[Value], probes: &Probes) -> Vec<Device> {
     let kinds = gpu_kinds(gpus);
     let re = regex(r"VEN_(\w{4})&DEV_(\w{4})(?:&SUBSYS_(\w{8}))?");
     rows.iter()
@@ -284,12 +341,33 @@ fn graphics_cards(rows: &[Row], gpus: &[Value]) -> Vec<Device> {
             });
             let mut f = prepend(vec![("kind", kind)], pci_fields(pnp));
             f.extend(fields(vec![("driver_version", clean(get(g, "DriverVersion"))), ("driver_date", wmi_date(get(g, "DriverDate")))]));
-            Some(Device { name: clean(get(g, "Name")).unwrap_or_else(|| t!("hw.name.graphics_card")), fields: f })
+            let mut d = Device::new(clean(get(g, "Name")).unwrap_or_else(|| t!("hw.name.graphics_card")), f);
+            // The Nvidia driver for its card (it knows the link now and what card and slot can do together; how many
+            // lanes the card itself has, Windows knows), Windows for the others: it knows only what the card can do,
+            // not the slot – a slower slot is then not noticed. Its "now" is left out: it may drop when the card idles.
+            let ids = re.captures(&upper).map(|m| (m[1].to_string(), m[2].to_string()));
+            let facts = probes.gpu.as_ref().filter(|f| ids.as_ref().is_some_and(|(v, dv)| *v == f.vendor && *dv == f.device));
+            let mut extra = vec![];
+            if let Some(mib) = facts.and_then(|f| f.memory_total).filter(|m| *m > 0.0) {
+                let gb = format!("{} GB", (mib / 1024.0).round());
+                d.insert(&["kind"], "video_memory", gb.clone(), None);
+                extra.push(gb);
+            }
+            let link = match facts {
+                Some(f) => f.link_max.zip(f.link).map(|((g, max_w), (_, w))| card_link(g, w, f.card_gen.unwrap_or(g), f.card_width.unwrap_or(max_w).max(max_w))),
+                None => probes.pcie.get(pnp).map(|l| card_link(l.max_generation, l.width, l.max_generation, l.max_width)),
+            };
+            if let Some((value, short, level)) = link {
+                d.insert(&["video_memory", "kind"], "pcie_link", value, Some(level));
+                extra.push(short);
+            }
+            d.extra = extra.iter().map(|e| format!(" · {e}")).collect();
+            Some(d)
         })
         .collect()
 }
 
-fn motherboards(boards: &[Row], bios: &[Row]) -> Vec<Device> {
+fn motherboards(boards: &[Row], bios: &[Row], today: &str) -> Vec<Device> {
     boards
         .iter()
         .map(|b| {
@@ -301,7 +379,21 @@ fn motherboards(boards: &[Row], bios: &[Row]) -> Vec<Device> {
                 list.push(("bios_date", wmi_date(get(x, "ReleaseDate"))));
             }
             let name = [vendor, model].into_iter().flatten().collect::<Vec<_>>().join(" ");
-            Device { name: if name.is_empty() { t!("hw.name.motherboard") } else { name }, fields: fields(list) }
+            let mut d = Device::new(if name.is_empty() { t!("hw.name.motherboard") } else { name }, fields(list));
+            if let Some(x) = bios.first() {
+                if let Some(months) = months_since(get(x, "ReleaseDate"), today) {
+                    let level = if months >= 12 { Level::Warn } else { Level::Good };
+                    let text = t!(if months >= 12 { "hw.value.bios_old" } else { "hw.value.bios_new" }, age = age(months));
+                    d.insert(&["bios_date"], "bios_age", text, Some(level));
+                }
+                if let Some(version) = clean(get(x, "SMBIOSBIOSVersion")) {
+                    d.extra = match wmi_date(get(x, "ReleaseDate")) {
+                        Some(date) => format!(" · BIOS {version} ({date})"),
+                        None => format!(" · BIOS {version}"),
+                    };
+                }
+            }
+            d
         })
         .collect()
 }
@@ -336,9 +428,9 @@ fn memory_modules(rows: &[Row]) -> Vec<Device> {
             continue;
         }
         let slot = [clean(get(r, "BankLabel")), clean(get(r, "DeviceLocator"))].into_iter().flatten().collect::<Vec<_>>().join(" / ");
-        devices.push(Device {
-            name: if name.is_empty() { t!("hw.name.memory_module") } else { name },
-            fields: fields(vec![
+        devices.push(Device::new(
+            if name.is_empty() { t!("hw.name.memory_module") } else { name },
+            fields(vec![
                 ("manufacturer", vendor),
                 ("part_number", part),
                 ("size", gb(size)),
@@ -349,14 +441,14 @@ fn memory_modules(rows: &[Row]) -> Vec<Device> {
                 ("slot", Some(slot)),
                 ("serial_number", clean(get(r, "SerialNumber"))),
             ]),
-        });
+        ));
     }
     for (name, vendor, part, size, kind, speed, channels) in soldered.into_iter().rev() {
         devices.insert(
             0,
-            Device {
+            Device::new(
                 name,
-                fields: fields(vec![
+                fields(vec![
                     ("manufacturer", vendor),
                     ("part_number", part),
                     ("size", gb(size)),
@@ -365,21 +457,178 @@ fn memory_modules(rows: &[Row]) -> Vec<Device> {
                     ("form_factor", Some(t!("hw.value.soldered"))),
                     ("channels", Some(channels.to_string())),
                 ]),
-            },
+            ),
         );
+    }
+    // The whole memory first: its size, and the speed against what the modules are made for.
+    let size: i64 = rows.iter().map(|r| int(get(r, "Capacity")).unwrap_or(0)).sum();
+    if let (false, Some(gb)) = (rows.is_empty(), gb(size)) {
+        let kind = rows.iter().find_map(|r| ram_type(int(get(r, "SMBIOSMemoryType"))));
+        let speed = memory_speed(rows);
+        let mut f = vec![("size".to_string(), gb.clone())];
+        let mut levels = vec![];
+        let mut line = [Some(gb), kind.map(str::to_string)].into_iter().flatten().collect::<Vec<_>>().join(" ");
+        if let Some(sp) = &speed {
+            f.push(("speed_now".into(), sp.field()));
+            levels.push(("speed_now".to_string(), sp.level()));
+            line += &format!(" · {}", sp.line());
+        }
+        devices.insert(0, Device { name: t!("hw.name.memory_total"), fields: f, extra: line, levels, summary: true });
     }
     devices
 }
 
-fn drives(rows: &[Row]) -> Vec<Device> {
+/// The speed of the memory now against what its modules are made for.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Speed {
+    /// MT/s now (the slowest module).
+    pub now: u32,
+    /// MT/s the modules are made for, if known: from the part number (the XMP speed – Windows often only knows the
+    /// speed without XMP) or what Windows reports.
+    pub rated: Option<u32>,
+    /// The rated speed is an XMP speed (from the part number) – then it is said whether XMP works.
+    pub xmp: bool,
+}
+
+impl Speed {
+    /// Runs at what the modules are made for.
+    pub fn ok(&self) -> bool {
+        self.rated.is_none_or(|r| self.now >= r)
+    }
+
+    pub fn level(&self) -> Level {
+        if self.ok() { Level::Good } else { Level::Warn }
+    }
+
+    /// The field "Speed now": "3200 MT/s – as rated, XMP on".
+    fn field(&self) -> String {
+        let id = match (self.ok(), self.xmp, self.rated.is_some()) {
+            (true, true, _) => "hw.value.speed_xmp_on",
+            (false, true, _) => "hw.value.speed_xmp_off",
+            (false, false, _) => "hw.value.speed_below",
+            (true, false, true) => "hw.value.speed_as_rated",
+            (true, false, false) => return format!("{} MT/s", self.now),
+        };
+        t!(id, now = self.now, rated = self.rated.unwrap_or(0))
+    }
+
+    /// The overview's line: "running at 3200 MT/s (XMP on)".
+    fn line(&self) -> String {
+        let id = match (self.xmp, self.ok()) {
+            (true, true) => "hw.value.line_xmp_on",
+            (true, false) => "hw.value.line_xmp_off",
+            (false, _) => "hw.value.line",
+        };
+        t!(id, now = self.now)
+    }
+}
+
+/// The speed of the memory from the WMI rows of its modules – `None` without a configured speed.
+pub fn memory_speed(rows: &[Row]) -> Option<Speed> {
+    let now = rows.iter().filter_map(|r| int(get(r, "ConfiguredClockSpeed")).filter(|v| *v > 0)).min()? as u32;
+    // Each module's rating: its XMP speed from the part number, else what Windows reports. Mixed modules run only as
+    // fast as the slowest is made for – that one's rating counts, and XMP only if it is its XMP speed.
+    let slowest = rows
+        .iter()
+        .filter_map(|r| {
+            let part = rated_speed(get(r, "PartNumber"));
+            let reported = int(get(r, "Speed")).filter(|v| *v > 0).map(|v| v as u32);
+            reported.max(part).map(|v| (v, part.is_some_and(|p| p >= v)))
+        })
+        .min_by_key(|(v, _)| *v);
+    Some(Speed { now, rated: slowest.map(|(v, _)| v), xmp: slowest.is_some_and(|(_, xmp)| xmp) })
+}
+
+/// The speed a module is made for (its XMP speed), from its part number – Windows reports only the speed without
+/// XMP when XMP is off. The patterns of the common makers; `None` for others.
+pub fn rated_speed(part: &str) -> Option<u32> {
+    let p = part.trim().to_uppercase();
+    // (pattern, multiplier of what the brackets caught)
+    let patterns: [(&str, u32); 6] = [
+        (r"^F[345]-(\d{4})", 1),           // G.Skill: F4-3200C16D-16GTZRX
+        (r"^KF\d(\d{2})C", 100),           // Kingston Fury: KF432C16BB/8 → 3200, KF560C40 → 6000
+        (r"^KHX(\d{4})C", 1),              // Kingston HyperX: KHX3200C16D4/8GX
+        (r"^BL\d*K?\d*G(\d{2})C", 100),     // Crucial Ballistix: BL8G32C16U4B, BL2K16G36C16U4B
+        (r"(\d{4})H?C\d{2}", 1),            // Corsair (CMK16GX4M2B3200C16), TeamGroup (TF3D416G3200HC16F01), …
+        (r"^AX[45]U(\d{4})", 1),            // ADATA XPG: AX4U320016G16A
+    ];
+    patterns.iter().find_map(|(pattern, times)| {
+        let caps = regex(pattern).captures(&p)?;
+        let speed = caps[1].parse::<u32>().ok()? * times;
+        (1333..=10000).contains(&speed).then_some(speed)
+    })
+}
+
+/// A card's PCIe link: (the value of the field, the short one for the overview, its colour). `generation`, `width`:
+/// what card and slot have together; `card`, `max_width`: what the card alone could.
+fn card_link(generation: u32, width: u32, card: u32, max_width: u32) -> (String, String, Level) {
+    let short = format!("{} x{width}", pcie_gen(generation));
+    let (text, level) = if width < max_width {
+        (t!("hw.value.link_narrow", link = short, width = max_width), Level::Warn)
+    } else if card > generation {
+        (t!("hw.value.link_slot", link = short, card = pcie_gen(card)), Level::Warn)
+    } else {
+        (t!("hw.value.link_full_card", link = short), Level::Good)
+    };
+    (text, format!("PCIe {short}"), level)
+}
+
+/// A drive's PCIe link: full, or slower than the drive can.
+fn drive_link(l: &Link) -> (String, Level) {
+    let now = format!("{} x{}", pcie_gen(l.generation), l.width);
+    if l.generation >= l.max_generation && l.width >= l.max_width {
+        (t!("hw.value.link_full", link = now), Level::Good)
+    } else {
+        (t!("hw.value.link_slower", link = now, max = format!("{} x{}", pcie_gen(l.max_generation), l.max_width)), Level::Warn)
+    }
+}
+
+fn gbit(generation: u32) -> String {
+    format!("{} Gb/s", num(crate::probe::sata_gbit(generation), if generation == 1 { 1 } else { 0 }))
+}
+
+/// Months from a WMI date ("20260814000000.000000+000") to `today` ("2026-12-20").
+fn months_since(wmi: &str, today: &str) -> Option<i64> {
+    let digits = wmi.get(..8).filter(|d| d.bytes().all(|b| b.is_ascii_digit()))?;
+    let (y, m, d): (i64, i64, i64) = (digits[..4].parse().ok()?, digits[4..6].parse().ok()?, digits[6..8].parse().ok()?);
+    let part = |a: usize, b: usize| today.get(a..b).and_then(|t| t.parse::<i64>().ok());
+    let (ty, tm, td) = (part(0, 4)?, part(5, 7)?, part(8, 10)?);
+    let months = (ty * 12 + tm) - (y * 12 + m) - i64::from(td < d);
+    (months >= 0).then_some(months)
+}
+
+/// "4 months", "1 year and 2 months".
+fn age(months: i64) -> String {
+    let (years, rest) = (months / 12, months % 12);
+    let m = match rest {
+        1 => t!("hw.age.month"),
+        n => t!("hw.age.months", n = n),
+    };
+    match years {
+        0 if rest == 0 => t!("hw.age.new"),
+        0 => m,
+        y => {
+            let y = if y == 1 { t!("hw.age.year") } else { t!("hw.age.years", n = y) };
+            if rest == 0 { y } else { t!("hw.age.and", a = y, b = m) }
+        }
+    }
+}
+
+/// A link speed in bits per second: "2.5 Gbit/s", "866 Mbit/s".
+fn bits(speed: u64) -> String {
+    let (v, unit) = if speed >= 1_000_000_000 { (speed as f64 / 1e9, "Gbit/s") } else { (speed as f64 / 1e6, "Mbit/s") };
+    format!("{} {unit}", num(v, if (v * 10.0).round() % 10.0 == 0.0 { 0 } else { 1 }))
+}
+
+fn drives(rows: &[Row], probes: &Probes) -> Vec<Device> {
     let mut rows: Vec<&Row> = rows.iter().collect();
     rows.sort_by_key(|d| int(get(d, "DeviceId")).unwrap_or(0));
     rows.into_iter()
         .map(|d| {
             let size = get(d, "Size").parse::<f64>().ok().filter(|s| *s > 0.0);
-            Device {
-                name: clean(get(d, "FriendlyName")).unwrap_or_else(|| t!("hw.name.drive")),
-                fields: fields(vec![
+            let mut device = Device::new(
+                clean(get(d, "FriendlyName")).unwrap_or_else(|| t!("hw.name.drive")),
+                fields(vec![
                     ("kind", media_type(int(get(d, "MediaType")))),
                     ("interface", bus_type(int(get(d, "BusType")))),
                     ("size", size.map(|s| if s >= 1e12 { format!("{} TB", num(s / 1e12, 1)) } else { format!("{:.0} GB", s / 1e9) })),
@@ -387,12 +636,36 @@ fn drives(rows: &[Row]) -> Vec<Device> {
                     ("firmware", clean(get(d, "FirmwareVersion"))),
                     ("disk_number", Some(get(d, "DeviceId").to_string())),
                 ]),
+            );
+            // The link: NVMe through PCIe, SATA in Gb/s.
+            let number = int(get(d, "DeviceId")).and_then(|n| u32::try_from(n).ok());
+            match int(get(d, "BusType")) {
+                Some(17) => {
+                    if let Some(l) = number.and_then(|n| probes.disk_links.get(&n)) {
+                        let (text, level) = drive_link(l);
+                        device.insert(&["interface"], "pcie_link", text, Some(level));
+                        device.extra = format!(" · NVMe PCIe {} x{}", pcie_gen(l.generation), l.width);
+                    }
+                }
+                Some(11) => {
+                    if let Some((most, now)) = number.and_then(|n| probes.sata.get(&n)).copied() {
+                        let (text, level) = match now {
+                            0 => (t!("hw.value.sata_up_to", speed = gbit(most)), None),
+                            n if n >= most => (t!("hw.value.sata_full", speed = gbit(n)), Some(Level::Good)),
+                            n => (t!("hw.value.sata_slower", speed = gbit(n), max = gbit(most)), Some(Level::Warn)),
+                        };
+                        device.insert(&["interface"], "link_speed", text, level);
+                        device.extra = format!(" · SATA {}", gbit(if now > 0 { now } else { most }));
+                    }
+                }
+                _ => {}
             }
+            device
         })
         .collect()
 }
 
-fn network_adapters(rows: &[Row], kinds: &[Row]) -> Vec<Device> {
+fn network_adapters(rows: &[Row], kinds: &[Row], connections: &HashMap<String, Connection>) -> Vec<Device> {
     // The kind (LAN, WLAN, …) is only in the newer class MSFT_NetAdapter – Win32_NetworkAdapter also reports WLAN as
     // "Ethernet". They are matched by the device ID.
     let kinds: HashMap<String, Option<String>> = kinds.iter().map(|a| (get(a, "PnPDeviceID").to_uppercase(), net_kind(int(get(a, "NdisPhysicalMedium"))))).collect();
@@ -406,7 +679,19 @@ fn network_adapters(rows: &[Row], kinds: &[Row]) -> Vec<Device> {
             }
             let mut f = prepend(vec![("kind", kinds.get(&upper).cloned().flatten())], id_fields(pnp));
             f.extend(fields(vec![("mac_address", clean(get(n, "MACAddress")))]));
-            Some(Device { name: clean(get(n, "Name")).unwrap_or_else(|| t!("hw.name.network_adapter")), fields: f })
+            let mut d = Device::new(clean(get(n, "Name")).unwrap_or_else(|| t!("hw.name.network_adapter")), f);
+            if let Some(c) = connections.get(get(n, "Name").trim()) {
+                let text = if c.connected && c.speed > 0 {
+                    t!("hw.value.connected_at", speed = bits(c.speed))
+                } else if c.connected {
+                    t!("hw.value.connected")
+                } else {
+                    t!("hw.value.not_connected")
+                };
+                d.insert(&["kind"], "connection", text.clone(), c.connected.then_some(Level::Good));
+                d.extra = format!(" · {text}");
+            }
+            Some(d)
         })
         .collect()
 }
@@ -429,7 +714,7 @@ fn audio_devices(rows: &[Row]) -> Vec<Device> {
             {
                 name = format!("Realtek ALC{}", &m[1]);
             }
-            Some(Device { name, fields: pci_fields(pnp) })
+            Some(Device::new(name, pci_fields(pnp)))
         })
         .collect()
 }
@@ -474,27 +759,34 @@ fn usb_devices(rows: &[Row]) -> Vec<Device> {
             } else {
                 vid.clone()
             };
-            Device {
-                name,
-                fields: fields(vec![("vendor_id", Some(vendor_id)), ("product_id", Some(pid.clone())), ("serial_number", serial), ("hardware_id", Some(format!("USB\\VID_{vid}&PID_{pid}")))]),
-            }
+            Device::new(name, fields(vec![("vendor_id", Some(vendor_id)), ("product_id", Some(pid.clone())), ("serial_number", serial), ("hardware_id", Some(format!("USB\\VID_{vid}&PID_{pid}")))]))
         })
         .collect();
     devices.sort_by_key(|d| d.name.to_lowercase());
     devices
 }
 
-/// The bridge's answer → the categories that have devices.
+fn rows_of(v: &Value, name: &str) -> Vec<Row> {
+    v["wmi"][name].as_array().map(|a| a.iter().filter_map(|r| r.as_object().cloned()).collect()).unwrap_or_default()
+}
+
+/// The bridge's answer → the categories that have devices (without the additions of `Probes`).
+#[cfg(test)]
 pub fn parse(v: &Value) -> Data {
-    let rows = |name: &str| -> Vec<Row> { v["wmi"][name].as_array().map(|a| a.iter().filter_map(|r| r.as_object().cloned()).collect()).unwrap_or_default() };
+    parse_with(v, &Probes::default())
+}
+
+/// The bridge's answer and what else was found → the categories that have devices.
+pub fn parse_with(v: &Value, probes: &Probes) -> Data {
+    let rows = |name: &str| rows_of(v, name);
     let gpus = v["gpus"].as_array().cloned().unwrap_or_default();
     let categories: Vec<(&str, Vec<Device>)> = vec![
         ("processor", processors(&rows("processor"))),
-        ("graphics_card", graphics_cards(&rows("video"), &gpus)),
-        ("motherboard", motherboards(&rows("board"), &rows("bios"))),
+        ("graphics_card", graphics_cards(&rows("video"), &gpus, probes)),
+        ("motherboard", motherboards(&rows("board"), &rows("bios"), &probes.today)),
         ("memory", memory_modules(&rows("memory"))),
-        ("drives", drives(&rows("disks"))),
-        ("network", network_adapters(&rows("network"), &rows("net_kinds"))),
+        ("drives", drives(&rows("disks"), probes)),
+        ("network", network_adapters(&rows("network"), &rows("net_kinds"), &probes.connections)),
         ("audio", audio_devices(&rows("sound"))),
         ("usb_devices", usb_devices(&rows("usb"))),
     ];
@@ -516,7 +808,52 @@ pub fn read() -> Result<HardwareData, String> {
     for e in v["errors"].as_array().into_iter().flatten().filter_map(Value::as_str) {
         kit::app::log(&format!("hardware data: {e}"));
     }
-    Ok(HardwareData { data: parse(&v), computer: v["computer"].as_str().unwrap_or_default().to_string() })
+    let probes = probe(&v);
+    let memory = rows_of(&v, "memory");
+    Ok(HardwareData { data: parse_with(&v, &probes), computer: v["computer"].as_str().unwrap_or_default().to_string(), speed: memory_speed(&memory) })
+}
+
+/// What Windows and the Nvidia driver add for these WMI rows – all without admin rights, a few milliseconds.
+fn probe(v: &Value) -> Probes {
+    let video: Vec<String> = rows_of(v, "video").iter().map(|r| get(r, "PNPDeviceID").to_string()).filter(|p| p.to_uppercase().starts_with("PCI\\")).collect();
+    let disks = rows_of(v, "disks");
+    let numbered = |bus: i64| -> Vec<u32> { disks.iter().filter(|d| int(get(d, "BusType")) == Some(bus)).filter_map(|d| int(get(d, "DeviceId")).and_then(|n| u32::try_from(n).ok())).collect() };
+    let nvme = numbered(17);
+    Probes {
+        gpu: crate::nvml::Nvml::open().map(|n| n.facts()),
+        pcie: video.into_iter().filter_map(|p| crate::probe::pcie_link(&p).map(|l| (p, l))).collect(),
+        disk_links: if nvme.is_empty() { HashMap::new() } else { crate::probe::disk_links().into_iter().filter(|(n, _)| nvme.contains(n)).collect() },
+        sata: numbered(11).into_iter().filter_map(|n| crate::probe::sata_speed(n).map(|s| (n, s))).collect(),
+        connections: crate::probe::connections(),
+        today: crate::energy::today(),
+    }
+}
+
+/// The drives' health from the monitor (`drive_view::parse` of the bridge's answer) as a field of each drive – it
+/// changes, so it is added each time the tab is drawn, not read once with the rest.
+pub fn with_health(data: &Data, drives: &[crate::drive_view::Drive]) -> Data {
+    let mut data = data.clone();
+    for (category, devices) in &mut data {
+        if category != "drives" {
+            continue;
+        }
+        for d in devices.iter_mut() {
+            let Some(drive) = d.field("disk_number").and_then(|n| n.parse::<i64>().ok()).and_then(|n| drives.iter().find(|x| x.number == n)) else { continue };
+            let status = crate::drive_view::status_word(&drive.status);
+            let text = match drive.life {
+                Some(life) => t!("hw.value.health_life", status = status, life = num(life, 0)),
+                None => status,
+            };
+            let level = match drive.status.as_str() {
+                "good" => Some(Level::Good),
+                "caution" => Some(Level::Warn),
+                "bad" => Some(Level::Bad),
+                _ => None,
+            };
+            d.insert(&["pcie_link", "link_speed", "interface"], "health", text, level);
+        }
+    }
+    data
 }
 
 // ---------- As text ----------
@@ -555,16 +892,20 @@ pub fn all_as_text(hw: &HardwareData, private: bool) -> String {
     format!("{header}\n\n{}\n", body.join("\n\n\n"))
 }
 
-/// The device names of a category – identical devices combined ("2× G.Skill …").
+/// The device names of a category with their short additions – identical devices combined ("2× G.Skill …"); the
+/// line of the whole category ("48 GB DDR4 · running at 3200 MT/s") at the end.
 pub fn model_names(devices: &[Device]) -> Vec<String> {
     let mut names: Vec<(String, usize)> = vec![];
-    for d in devices {
-        match names.iter_mut().find(|(n, _)| *n == d.name) {
+    for d in devices.iter().filter(|d| !d.summary) {
+        let name = format!("{}{}", d.name, d.extra);
+        match names.iter_mut().find(|(n, _)| *n == name) {
             Some(e) => e.1 += 1,
-            None => names.push((d.name.clone(), 1)),
+            None => names.push((name, 1)),
         }
     }
-    names.into_iter().map(|(n, c)| if c > 1 { format!("{c}× {n}") } else { n }).collect()
+    let mut out: Vec<String> = names.into_iter().map(|(n, c)| if c > 1 { format!("{c}× {n}") } else { n }).collect();
+    out.extend(devices.iter().filter(|d| d.summary && !d.extra.is_empty()).map(|d| d.extra.clone()));
+    out
 }
 
 /// Only the model names: the category, below it one line per device with a tab in front.
@@ -598,7 +939,7 @@ mod tests {
         assert_eq!((clean(" To Be Filled By O.E.M. "), clean(" X ")), (None, Some("X".into())));
         assert_eq!(wmi_date("20210303000000.000000+000").as_deref(), Some("2021-03-03"));
         assert!(generic("USB-Verbundgerät") && generic("HID-konforme Maus") && !generic("USBasp") && !generic("Logitech G Pro"));
-        let d = vec![Device { name: "A".into(), fields: vec![] }, Device { name: "A".into(), fields: vec![] }, Device { name: "B".into(), fields: vec![] }];
+        let d = vec![Device::new("A".into(), vec![]), Device::new("A".into(), vec![]), Device::new("B".into(), vec![])];
         assert_eq!(model_names(&d), ["2× A", "B"]);
         assert_eq!(shown("serial_number", "123", true), HIDDEN);
         assert_eq!(shown("model", "X", true), "X");
@@ -625,11 +966,132 @@ mod tests {
         let gpu = &data[1].1;
         assert_eq!(gpu.len(), 1);
         assert_eq!(gpu[0].fields[0], ("kind".into(), t!("hw.value.dedicated")));
-        let ram = &data[2].1[0];
+        // The whole memory first, then the module.
+        assert!(data[2].1[0].summary);
+        let ram = &data[2].1[1];
         assert_eq!(ram.name, "G.Skill F4-3200C16-8GVKB");
         assert!(ram.fields.contains(&("size".into(), "8 GB".into())) && ram.fields.contains(&("type".into(), "DDR4".into())) && !ram.fields.iter().any(|(f, _)| f == "rated_speed"));
         let usb = &data[3].1[0];
         assert_eq!(usb.name, "Lightspeed Receiver");
         assert!(usb.fields.contains(&("vendor_id".into(), "046D (Logitech)".into())));
+    }
+
+    /// The developer's PC as it was on 2026-12-20 (XMP off): what the overview's copy says – the format he uses, with
+    /// the short additions behind the names.
+    #[test]
+    fn the_overview_copy_with_additions() {
+        kit::texts!();
+        kit::i18n::set_language("en");
+        let module = |part: &str, gb: u64, slot: &str| json!({"Manufacturer": "Unknown", "PartNumber": part, "Capacity": (gb << 30).to_string(), "SMBIOSMemoryType": "26", "FormFactor": "8", "ConfiguredClockSpeed": "2133", "Speed": "2133", "BankLabel": "P0 CHANNEL A", "DeviceLocator": slot});
+        let v = json!({
+            "wmi": {
+                "video": [{"Name": "NVIDIA GeForce RTX 4060 Ti", "PNPDeviceID": r"PCI\VEN_10DE&DEV_2805&SUBSYS_89211043&REV_A1\4&1", "DriverVersion": "32.0.16.2147"}],
+                "board": [{"Manufacturer": "Micro-Star International Co., Ltd.", "Product": "MAG X570S TOMAHAWK MAX WIFI (MS-7D54)"}],
+                "bios": [{"Manufacturer": "American Megatrends International, LLC.", "SMBIOSBIOSVersion": "1.D3", "ReleaseDate": "20260814000000.000000+000"}],
+                "memory": [module("F4-3200C16-8GTZRX", 8, "DIMM 0"), module("F4-3200C16-8GTZRX", 8, "DIMM 1"), module("F4-3200C16-16GIS", 16, "DIMM 0"), module("F4-3200C16-16GIS", 16, "DIMM 1")],
+                "disks": [{"DeviceId": "0", "FriendlyName": "SanDisk SSD PLUS 240GB", "BusType": "11", "MediaType": "4", "Size": "240057409536"},
+                          {"DeviceId": "2", "FriendlyName": "Samsung SSD 990 PRO with Heatsink 2TB", "BusType": "17", "MediaType": "4", "Size": "2000398934016"}],
+                "network": [{"Name": "Intel(R) Wi-Fi 6E AX210 160MHz", "PNPDeviceID": r"PCI\VEN_8086&DEV_2725&SUBSYS_00248086&REV_1A\6&2"},
+                            {"Name": "Realtek Gaming 2.5GbE Family Controller", "PNPDeviceID": r"PCI\VEN_10EC&DEV_8125&SUBSYS_7D541462&REV_05\01"}],
+            },
+            "gpus": [{"vendor": "10DE", "device": "2805", "subsys": "89211043", "integrated": false, "detachable": false}],
+        });
+        let probes = Probes {
+            gpu: Some(Facts { link: Some((4, 8)), link_max: Some((4, 8)), card_gen: Some(4), memory_total: Some(16380.0), vendor: "10DE".into(), device: "2805".into(), ..Default::default() }),
+            disk_links: HashMap::from([(2, Link { generation: 4, width: 4, max_generation: 4, max_width: 4 })]),
+            sata: HashMap::from([(0, (3, 3))]),
+            connections: HashMap::from([
+                ("Intel(R) Wi-Fi 6E AX210 160MHz".to_string(), Connection { connected: false, speed: 0 }),
+                ("Realtek Gaming 2.5GbE Family Controller".to_string(), Connection { connected: true, speed: 2_500_000_000 }),
+            ]),
+            today: "2026-12-20".into(),
+            ..Default::default()
+        };
+        let data = parse_with(&v, &probes);
+        assert_eq!(
+            model_names_as_text(&data),
+            "Graphics card\n\tNVIDIA GeForce RTX 4060 Ti · 16 GB · PCIe 4.0 x8\n\
+             Motherboard\n\tMicro-Star International Co., Ltd. MAG X570S TOMAHAWK MAX WIFI (MS-7D54) · BIOS 1.D3 (2026-08-14)\n\
+             Memory\n\t2× G.Skill F4-3200C16-8GTZRX\n\t2× G.Skill F4-3200C16-16GIS\n\t48 GB DDR4 · running at 2133 MT/s (XMP off)\n\
+             Drives\n\tSanDisk SSD PLUS 240GB · SATA 6 Gb/s\n\tSamsung SSD 990 PRO with Heatsink 2TB · NVMe PCIe 4.0 x4\n\
+             Network\n\tIntel(R) Wi-Fi 6E AX210 160MHz · not connected\n\tRealtek Gaming 2.5GbE Family Controller · connected, 2.5 Gbit/s\n"
+        );
+        // The details: the new fields in their places, coloured where it tells something.
+        let card = &data[0].1[0];
+        assert_eq!(card.fields[..3].iter().map(|(f, _)| f.as_str()).collect::<Vec<_>>(), ["kind", "video_memory", "pcie_link"]);
+        assert_eq!((card.field("pcie_link"), card.level("pcie_link")), (Some("4.0 x8 – full (the card can do 4.0 x8)"), Some(Level::Good)));
+        let board = &data[1].1[0];
+        assert_eq!((board.field("bios_age"), board.level("bios_age")), (Some("4 months – up to date"), Some(Level::Good)));
+        let total = &data[2].1[0];
+        assert_eq!((total.name.as_str(), total.field("size"), total.field("speed_now")), ("Total", Some("48 GB"), Some("2133 MT/s – rated 3200 MT/s, XMP off")));
+        assert_eq!(total.level("speed_now"), Some(Level::Warn));
+        let nvme = &data[3].1[1];
+        assert_eq!((nvme.field("pcie_link"), nvme.level("pcie_link")), (Some("4.0 x4 – full"), Some(Level::Good)));
+        assert_eq!(data[3].1[0].field("link_speed"), Some("6 Gb/s – full speed"));
+        // The full copy has the new fields as lines of their own, in the same format as before.
+        let all = all_as_text(&HardwareData { data: data.clone(), computer: "PC".into(), speed: None }, false);
+        assert!(all.contains("=== Memory ===\nTotal\n  Size: 48 GB\n  Speed now: 2133 MT/s – rated 3200 MT/s, XMP off\n\n"), "{all}");
+        // The health from the monitor: behind the link.
+        let drives = crate::drive_view::parse(&json!({"drives": [{"number": 2, "model": "Samsung SSD 990 PRO with Heatsink 2TB", "nvme": true, "ssd": true, "status": "Good", "life": 99.0}]}));
+        let with = with_health(&data, &drives);
+        let nvme = &with[3].1[1];
+        assert_eq!(nvme.fields.iter().position(|(f, _)| f == "health"), nvme.fields.iter().position(|(f, _)| f == "pcie_link").map(|i| i + 1));
+        assert_eq!((nvme.field("health"), nvme.level("health")), (Some("Good · 99 % life left"), Some(Level::Good)));
+        // An x16 card in an x4 slot: the driver says x4 is all there is, Windows that the card has 16 lanes.
+        let link = |probes: &Probes| parse_with(&v, probes)[0].1[0].clone();
+        let x4 = Probes { gpu: probes.gpu.clone().map(|f| Facts { link: Some((4, 4)), link_max: Some((4, 4)), card_width: Some(16), ..f }), ..probes.clone() };
+        assert_eq!((link(&x4).field("pcie_link"), link(&x4).level("pcie_link")), (Some("4.0 x4 – the card can do x16"), Some(Level::Warn)));
+        // Without the Nvidia driver: Windows – the card's own lanes against those it runs with.
+        let pnp = r"PCI\VEN_10DE&DEV_2805&SUBSYS_89211043&REV_A1\4&1";
+        let windows = |width: u32| Probes { gpu: None, pcie: HashMap::from([(pnp.to_string(), Link { generation: 1, width, max_generation: 4, max_width: 16 })]), ..probes.clone() };
+        assert_eq!((link(&windows(16)).field("pcie_link"), link(&windows(16)).level("pcie_link")), (Some("4.0 x16 – full (the card can do 4.0 x16)"), Some(Level::Good)));
+        assert_eq!((link(&windows(8)).field("pcie_link"), link(&windows(8)).level("pcie_link")), (Some("4.0 x8 – the card can do x16"), Some(Level::Warn)));
+        // An old BIOS gets a hint, with XMP on the memory is fine.
+        assert_eq!(months_since("20251001000000.000000+000", "2026-12-20"), Some(14));
+        assert_eq!(age(14), "1 year and 2 months");
+        assert_eq!((age(0), age(1), age(12), age(25)), ("less than a month".into(), "1 month".into(), "1 year".into(), "2 years and 1 month".into()));
+    }
+
+    #[test]
+    fn the_speed_the_modules_are_made_for() {
+        kit::texts!();
+        kit::i18n::set_language("en");
+        for (part, speed) in [
+            ("F4-3200C16-8GTZRX", Some(3200)),
+            ("F5-6000J3038F16GX2-TZ5RK", Some(6000)),
+            ("CMK16GX4M2B3200C16", Some(3200)),
+            ("CMH32GX5M2B5600C36", Some(5600)),
+            ("KF432C16BB/8", Some(3200)),
+            ("KF560C40BBK2-32", Some(6000)),
+            ("KHX3200C16D4/8GX", Some(3200)),
+            ("BL8G32C16U4B.M8FE1", Some(3200)),
+            ("BL2K16G36C16U4B", Some(3600)),
+            ("TF3D416G3200HC16F01", Some(3200)),
+            ("AX4U320016G16A-SB10", Some(3200)),
+            ("CT8G4DFS832A.C8FBR2", None),
+            ("M378A1K43CB2-CTD", None),
+            ("", None),
+        ] {
+            assert_eq!(rated_speed(part), speed, "{part}");
+        }
+        let row = |part: &str, now: &str, reported: &str| json!({"PartNumber": part, "ConfiguredClockSpeed": now, "Speed": reported}).as_object().cloned().unwrap();
+        // XMP off: Windows says 2133 for both, the part number 3200.
+        let off = memory_speed(&[row("F4-3200C16-8GTZRX", "2133", "2133")]).unwrap();
+        assert_eq!((off.now, off.rated, off.xmp, off.ok()), (2133, Some(3200), true, false));
+        let on = memory_speed(&[row("F4-3200C16-8GTZRX", "3200", "3200")]).unwrap();
+        assert!(on.ok() && on.xmp);
+        assert_eq!(on.field(), "3200 MT/s – as rated, XMP on");
+        // A module without XMP: as Windows reports it; slower than that is said too.
+        let plain = memory_speed(&[row("CT8G4DFS832A", "3200", "3200")]).unwrap();
+        assert_eq!((plain.ok(), plain.xmp, plain.field()), (true, false, "3200 MT/s – as rated".to_string()));
+        assert!(!memory_speed(&[row("CT8G4DFS832A", "2666", "3200")]).unwrap().ok());
+        assert_eq!(memory_speed(&[row("X", "", "")]), None);
+        // Mixed kits run as fast as the slowest is made for: 3200 with XMP on is right for 3200 + 3600 modules.
+        let mixed = memory_speed(&[row("F4-3200C16-8GTZRX", "3200", "2133"), row("F4-3600C18-16GTZN", "3200", "2133")]).unwrap();
+        assert_eq!((mixed.rated, mixed.ok()), (Some(3200), true));
+        // One module the patterns do not know (JEDEC 3200) next to a 3600 kit: 3200 is all the mix can.
+        let unknown = memory_speed(&[row("F4-3600C18-16GTZN", "3200", "2133"), row("CT16G4DFRA32A", "3200", "3200")]).unwrap();
+        assert_eq!((unknown.rated, unknown.xmp, unknown.ok()), (Some(3200), false, true));
+        assert_eq!((bits(2_500_000_000), bits(1_000_000_000), bits(866_700_000)), ("2.5 Gbit/s".to_string(), "1 Gbit/s".to_string(), "866.7 Mbit/s".to_string()));
     }
 }

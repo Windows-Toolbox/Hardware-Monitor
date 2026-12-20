@@ -456,6 +456,24 @@ impl eframe::App for App {
                 if let Some(tab) = &tab {
                     let rows = if answered { with_fan_names(content::rows(tab, state.hardware.as_deref().unwrap_or_default()), &state.fans) } else { vec![] };
                     let empty = if answered { t!("window.no_sensors") } else { t!("window.loading_sensors") };
+                    // The box above the values, if the tab has one.
+                    match tab.panel.as_deref() {
+                        Some("gpu") => {
+                            if let Some(f) = &state.gpu {
+                                crate::panels::gpu(ui, f, &mut out);
+                            }
+                        }
+                        Some("ram") => {
+                            self.ensure_hw(&ctx);
+                            crate::panels::ram(ui, self.hw.as_ref().and_then(|h| h.speed.as_ref()), self.hw.is_none(), &mut out);
+                        }
+                        Some("voltages") => {
+                            if rows.iter().any(|r| matches!(&r.kind, RowKind::Value { sensor, .. } if content::voltage_level(sensor).is_some())) {
+                                crate::panels::voltages(ui, &mut out);
+                            }
+                        }
+                        _ => {}
+                    }
                     if !rows.is_empty() {
                         list_extremes_bar(ui, &rows, &state, &mut out);
                     }
@@ -588,6 +606,10 @@ fn shown(ui: &egui::Ui, settings: &link::Settings, sensor: &Sensor, second: &Opt
         return (t!("value.stopped"), ui::muted(ui));
     }
     let text = fmt_value(&sensor.kind, sensor.value);
+    // +12 V, +5 V, +3.3 V: within the ATX tolerance or not.
+    if let Some(level) = content::voltage_level(sensor) {
+        return (text, crate::panels::color(ui, level));
+    }
     let temp = sensor.kind == "Temperature" && !NO_TRAFFIC_LIGHT.iter().any(|p| content::glob(p, &sensor.name));
     if temp {
         // The graphics card by the GPU's limits, everything else (CPU, motherboard, drives …) by the CPU's.
@@ -599,7 +621,9 @@ fn shown(ui: &egui::Ui, settings: &link::Settings, sensor: &Sensor, second: &Opt
 
 impl App {
     /// The tab "Hardware data": Overview / Details and "Copy all" on top, the list below.
-    fn hardware_tab(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, state: &State, out: &mut ViewOut) -> Option<Hover> {
+    /// Reads the hardware data once per window, on a thread of its own (the bridge's `--hardware-data`, a second or
+    /// two); `hw` is there when it is done.
+    fn ensure_hw(&mut self, ctx: &egui::Context) {
         if self.hw.is_none() && self.hw_reading.is_none() {
             let (tx, rx) = mpsc::channel();
             let ctx = ctx.clone();
@@ -614,10 +638,17 @@ impl App {
         {
             self.hw = Some(result.unwrap_or_else(|e| {
                 kit::app::log(&format!("the hardware data could not be read: {e}"));
-                HardwareData { data: vec![], computer: String::new() }
+                HardwareData { data: vec![], computer: String::new(), speed: None }
             }));
             self.hw_reading = None;
         }
+    }
+
+    fn hardware_tab(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, state: &State, out: &mut ViewOut) -> Option<Hover> {
+        self.ensure_hw(ctx);
+        // The drives' health comes from the monitor and changes – added each frame, also to what is copied.
+        let drives = state.drives.as_ref().map(crate::drive_view::parse).unwrap_or_default();
+        let hw = self.hw.as_ref().map(|h| HardwareData { data: hardware_data::with_health(&h.data, &drives), ..h.clone() });
         let private = state.settings.privacy_mode;
         let mut not_yet = false;
         ui.add_space(6.0);
@@ -640,7 +671,7 @@ impl App {
                     out.footer = Some(t!(if self.hw_overview { "hw.copy_all.overview" } else { "hw.copy_all.details" }));
                 }
                 if b.clicked() {
-                    match self.hw.as_ref().filter(|hw| !hw.data.is_empty()) {
+                    match hw.as_ref().filter(|hw| !hw.data.is_empty()) {
                         None => not_yet = true,
                         Some(hw) if self.hw_overview => out.copy = Some((hardware_data::model_names_as_text(&hw.data), t!("hw.all_models_copied"))),
                         Some(hw) => out.copy = Some((hardware_data::all_as_text(hw, private), t!("hw.all_data_copied"))),
@@ -652,11 +683,11 @@ impl App {
             self.confirm(t!("hw.not_read_yet"), true);
         }
         ui.add_space(4.0);
-        let rows = self.hw.as_ref().map(|hw| content::hardware_rows(&hw.data, self.hw_overview, private)).unwrap_or_default();
-        let empty = if self.hw.is_some() { t!("hw.no_data") } else { t!("hw.reading") };
+        let rows = hw.as_ref().map(|hw| content::hardware_rows(&hw.data, self.hw_overview, private)).unwrap_or_default();
+        let empty = if hw.is_some() { t!("hw.no_data") } else { t!("hw.reading") };
         let hover = self.list(ui, ctx, rows, empty, &state.settings, None, out);
         if let Some(i) = self.hw_copy.take()
-            && let Some((category, devices)) = self.hw.as_ref().and_then(|hw| hw.data.get(i))
+            && let Some((category, devices)) = hw.as_ref().and_then(|hw| hw.data.get(i))
         {
             let name = hardware_data::category_name(category);
             out.copy = Some(if self.hw_overview {
@@ -686,7 +717,7 @@ impl App {
             }
             hidden_below = None;
             visible.push(row);
-            if row.kind.folds() && self.collapsed.contains(&row.key) {
+            if row.kind.folds() && self.folded(row) {
                 hidden_below = Some(row.depth);
             }
         }
@@ -737,14 +768,18 @@ impl App {
                 let pointer = resp.hover_pos();
                 let mut over_copyable: Option<String> = None;
                 match &row.kind {
-                    RowKind::Device { .. } | RowKind::Section => {
-                        let folded = self.collapsed.contains(&row.key);
+                    RowKind::Device { .. } | RowKind::Section { .. } => {
+                        let folded = self.folded(row);
                         let arrow = egui::Rect::from_center_size(egui::pos2(rect.min.x + indent + 6.0, y), egui::vec2(14.0, ROW));
                         painter.text(arrow.center(), Align2::CENTER_CENTER, if folded { "▸" } else { "▾" }, FontId::proportional(12.0), ui::muted(ui));
                         let device = matches!(row.kind, RowKind::Device { .. });
                         let font = if device { FontId::proportional(14.5) } else { FontId::proportional(12.0) };
                         let color = if device { ui::accent(ui) } else { ui::muted(ui) };
                         let name = painter.text(egui::pos2(arrow.max.x + 4.0, y), Align2::LEFT_CENTER, &row.text, font, color);
+                        // How many values it holds, as "(3)".
+                        if let RowKind::Section { count } | RowKind::Device { count: Some(count), .. } = &row.kind {
+                            painter.text(egui::pos2(name.max.x + 6.0, y), Align2::LEFT_CENTER, format!("({count})"), FontId::proportional(11.5), ui::muted(ui).gamma_multiply(0.8));
+                        }
                         if resp.clicked() && pointer.is_some_and(|p| arrow.expand2(egui::vec2(4.0, 0.0)).contains(p)) {
                             toggled = Some(row.key.clone());
                         } else if device && pointer.is_some_and(|p| name.expand(3.0).contains(p)) {
@@ -758,7 +793,7 @@ impl App {
                         }
                     }
                     RowKind::Category { index } => {
-                        let folded = self.collapsed.contains(&row.key);
+                        let folded = self.folded(row);
                         let arrow = egui::Rect::from_center_size(egui::pos2(rect.min.x + indent + 6.0, y), egui::vec2(14.0, ROW));
                         painter.text(arrow.center(), Align2::CENTER_CENTER, if folded { "▸" } else { "▾" }, FontId::proportional(12.0), ui::muted(ui));
                         painter.text(egui::pos2(arrow.max.x + 4.0, y), Align2::LEFT_CENTER, &row.text, FontId::proportional(14.5), ui::accent(ui));
@@ -777,7 +812,7 @@ impl App {
                     RowKind::Name { leaf } => {
                         let mut left = rect.min.x + indent;
                         if !leaf {
-                            let folded = self.collapsed.contains(&row.key);
+                            let folded = self.folded(row);
                             let arrow = egui::Rect::from_center_size(egui::pos2(left + 6.0, y), egui::vec2(14.0, ROW));
                             painter.text(arrow.center(), Align2::CENTER_CENTER, if folded { "▸" } else { "▾" }, FontId::proportional(12.0), ui::muted(ui));
                             if (resp.clicked() && pointer.is_some_and(|p| arrow.expand2(egui::vec2(4.0, 0.0)).contains(p))) || resp.double_clicked() {
@@ -793,11 +828,16 @@ impl App {
                             hover = Some(Hover { explain: t!("window.click_name", name = row.text) });
                         }
                     }
-                    RowKind::Info { field, value } => {
+                    RowKind::Info { field, value, level } => {
                         painter.text(egui::pos2(rect.min.x + indent + 18.0, y), Align2::LEFT_CENTER, &row.text, FontId::proportional(13.0), ui::muted(ui));
                         let hidden = value == hardware_data::HIDDEN;
                         let value_left = rect.min.x + (rect.width() * 0.46).max(indent + 160.0);
-                        let value_rect = painter.text(egui::pos2(value_left, y), Align2::LEFT_CENTER, value, FontId::proportional(13.0), if hidden { ui::muted(ui) } else { text_color });
+                        let color = match (hidden, level) {
+                            (true, _) => ui::muted(ui),
+                            (false, Some(l)) => crate::panels::color(ui, *l),
+                            (false, None) => text_color,
+                        };
+                        let value_rect = painter.text(egui::pos2(value_left, y), Align2::LEFT_CENTER, value, FontId::proportional(13.0), color);
                         if !hidden && pointer.is_some_and(|p| value_rect.expand(4.0).contains(p)) {
                             over_copyable = Some(value.clone());
                         }
@@ -978,6 +1018,11 @@ impl App {
         hover
     }
 
+    /// Whether a heading is folded: as it starts (`Row::shut`), or the other way round once clicked.
+    fn folded(&self, row: &Row) -> bool {
+        self.collapsed.contains(&row.key) != row.shut
+    }
+
     fn select_range(&mut self, keys: &[String], from: &str, to: &str) {
         let (Some(a), Some(b)) = (keys.iter().position(|k| k == from), keys.iter().position(|k| k == to)) else { return };
         let (a, b) = (a.min(b), a.max(b));
@@ -1008,7 +1053,7 @@ impl App {
     fn copy_one(&self, row: &Row) -> Option<String> {
         match &row.kind {
             RowKind::Device { .. } | RowKind::Category { .. } | RowKind::Name { .. } => Some(row.text.clone()),
-            RowKind::Section => None,
+            RowKind::Section { .. } => None,
             RowKind::Info { value, .. } => Some(value.clone()),
             RowKind::Value { sensor, second, .. } => {
                 if second.is_some() && sensor.kind == "Fan" && sensor.value == 0.0 { Some(t!("value.stopped")) } else { Some(fmt_value(&sensor.kind, sensor.value)) }

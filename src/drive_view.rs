@@ -151,7 +151,7 @@ fn fmt_size(size: f64) -> String {
 }
 
 /// 12345 → "12,345" (German "12.345").
-fn grouped(n: f64) -> String {
+pub fn grouped(n: f64) -> String {
     let digits = format!("{:.0}", n.max(0.0));
     let sep = if kit::i18n::language() == "de" { '.' } else { ',' };
     let mut out = String::new();
@@ -234,7 +234,13 @@ fn with_extremes(s: &Sensor) -> String {
 }
 
 impl DriveView {
+    /// The whole tab scrolls as one: above the SMART table are the drives, their data and what they do now – the
+    /// table alone in the space left below got hardly a row in a window of the usual size.
     pub fn show(&mut self, ui: &mut egui::Ui, state: &State, out: &mut ViewOut) {
+        egui::ScrollArea::vertical().id_salt("drives").auto_shrink(false).show(ui, |ui| self.body(ui, state, out));
+    }
+
+    fn body(&mut self, ui: &mut egui::Ui, state: &State, out: &mut ViewOut) {
         out.footer = Some(t!("health.hint"));
         let private = state.settings.privacy_mode;
         let drives = state.drives.as_ref().map(parse);
@@ -382,6 +388,10 @@ impl DriveView {
         }
         if fold.clicked() {
             self.smart_open = !self.smart_open;
+            // Unfolded: up with it, so that the table is seen at once.
+            if self.smart_open {
+                fold.scroll_to_me(Some(egui::Align::Min));
+            }
         }
         if !self.smart_open {
             return;
@@ -414,7 +424,7 @@ impl DriveView {
         let header = ["id", "attribute", "current", "worst", "threshold", "raw"].map(|c| t!(&format!("health.col.{c}")));
         row(ui, header, ui::muted(ui), None, true);
         ui.separator();
-        egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+        ui.scope(|ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
             for a in &d.attributes {
                 let values = if d.nvme { [String::new(), String::new(), String::new()] } else { [a.current.to_string(), a.worst.to_string(), a.threshold.to_string()] };
@@ -423,6 +433,7 @@ impl DriveView {
                 row(ui, texts, ui.visuals().text_color(), Some(status_color(ui, a.status)), false);
             }
         });
+        ui.add_space(8.0);
     }
 }
 

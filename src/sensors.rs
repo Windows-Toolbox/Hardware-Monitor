@@ -25,7 +25,7 @@ pub struct Control {
     pub mode: String,
 }
 
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
 pub struct Sensor {
     pub id: String,
     #[serde(rename = "type")]

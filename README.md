@@ -74,6 +74,16 @@ removes the task and the folder too.
 - **The bridge** (`bridge\LhmBridge.cs`) is the only part with admin rights. When its connection ends, every fan it
   set goes back to Auto. `LhmBridge.exe --hardware-data` (no admin rights) prints the WMI data for the tab
   "Hardware data".
+- **Without admin rights, straight from Windows and the driver** (`probe.rs`, `nvml.rs`), a few milliseconds when
+  the tab "Hardware data" is read: the PCIe link of the graphics card and the NVMe drives (cfgmgr32, the device's
+  `DEVPKEY_PciDevice_*`), the SATA speed (the drive's ATA identify data, `IOCTL_STORAGE_QUERY_PROPERTY`), whether a
+  network adapter is connected and how fast (`GetIfTable2`); from the Nvidia driver why the clock is held back,
+  the power limit and the card's link (the GPU tab's box, each round while the window is open).
+- **Boards LHM does not know**: there +12 V and +5 V come as raw values ("Voltage #5" ≈ 1 V). `"conversions"` in
+  `detail_window.json` turns them into "+12V"/"+5V" by board name and factor (first entry: MSI MS-7D54, the X570S
+  Tomahawk); the monitor does it right after each reading, so minimum, maximum and history are in volts too.
+  +12 V, +5 V, +3.3 V and +3V Standby (3.3 V) get a colour: within ±5 % (ATX) green, up to ±20 % yellow, beyond
+  that none (then more likely a wrong conversion than such a voltage).
 - **Gear** in the detail window: opens the page in the Toolbox.
 
 ## Building
@@ -93,6 +103,8 @@ into a signed zip and publishes it as a GitHub release (the version from `Cargo.
 | `src/monitor.rs` | the monitor's loop: reading, taskbar, power, plug, fans, what the window wants |
 | `src/bridge.rs`, `bridge/LhmBridge.cs`, `lhm.json` | the bridge to LibreHardwareMonitor, its setup steps, the pinned LHM version |
 | `src/sensors.rs`, `src/nvml.rs` | what the bridge reads and what is chosen from it; the Nvidia values straight from the driver |
+| `src/probe.rs` | PCIe link, SATA speed, network connection – from Windows, without admin rights |
+| `src/panels.rs` | the boxes above the tabs GPU (clock limit, power limit, PCIe), RAM (speed, XMP) and Motherboard (the voltages' colours) |
 | `src/fans.rs`, `src/energy.rs`, `src/plug.rs` | fan curves, the power estimate and logs, the smart plug (Modbus TCP, mDNS) |
 | `src/window.rs`, `src/link.rs` | the detail window and what goes between it and the monitor |
 | `src/history.rs`, `src/chart.rs` | each value's minimum, maximum and last hour (in the monitor's memory), and its chart in the window |
@@ -105,7 +117,8 @@ into a signed zip and publishes it as a GitHub release (the version from `Cargo.
 ✓ checked, ◐ built, not checked by hand yet.
 
 - ✓ Tests: page keys, texts, settings of the Python version's time, the bars of the power chart, fan curves, the plug's log, drive
-  health rules, hardware data from the bridge's rows, the window's content file
+  health rules, hardware data from the bridge's rows (and the overview's copy with its additions), the window's content
+  file, the board's tabs, the conversions and the voltages' colours, the memory's rating by part number
 - ✓ Set up / Test / Uninstall (2026-11-24): one admin prompt, the bridge reads with admin rights, Clean up leaves it
   alone, Uninstall removes task and folder
 - ✓ The monitor (2026-11-24): status line, numbers in the taskbar with a stripe, privacy mode in the tray menu,
@@ -137,6 +150,14 @@ into a signed zip and publishes it as a GitHub release (the version from `Cargo.
   in the tab "Fans"; "Drives" and "Drive health" are one tab (the values of right now, the SMART table folded away);
   in the background the monitor reads the cheap values each round, the card's main values through NVML, the whole
   card every 30 s and the drives every minute
+- ◐ Tabs as in the board, part 2 (2026-12-20, covered by tests, tried on the developer PC only through tests and
+  the running program's start): CPU, GPU, RAM and Motherboard in sections with their own names (some folded at the
+  start, the number of values beside each heading); the GPU tab's box (clock limited by …, power limit, PCIe link),
+  the RAM tab's box (speed now against the modules' rating – XMP works or not; the rating from the part number of
+  G.Skill, Corsair, Kingston, Crucial Ballistix, TeamGroup, ADATA), the voltages' colours and the conversion of
+  +12 V/+5 V on the MS-7D54; in "Hardware data" the additions in the overview and its copy (video memory and PCIe
+  link, BIOS version and date, the memory in total and its speed, the drives' link, the network's connection) and
+  as fields of their own (BIOS age with a hint from 12 months, the drives' health from the monitor)
 - ◐ A fresh PC from the release zip alone
 
 ## Later

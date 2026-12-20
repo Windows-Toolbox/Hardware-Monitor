@@ -2406,5 +2406,517 @@
   "ov.old_monitor": {
     "de": "Der laufende Monitor ist noch die vorige Version – nach seinem Neustart erscheint hier die Übersicht (Toolbox: Hardware Monitor neu starten).",
     "en": "The running monitor is still the previous version – the overview appears here after it restarts (Toolbox: restart the Hardware Monitor)."
+  },
+  "section.load_clock": {
+    "de": "Last & Takt",
+    "en": "Load & clock"
+  },
+  "section.temperature": {
+    "de": "Temperatur",
+    "en": "Temperature"
+  },
+  "section.power": {
+    "de": "Leistung",
+    "en": "Power"
+  },
+  "section.voltage": {
+    "de": "Spannung",
+    "en": "Voltage"
+  },
+  "section.per_core": {
+    "de": "Je Kern",
+    "en": "Per core"
+  },
+  "section.video_memory": {
+    "de": "Speicher",
+    "en": "Memory"
+  },
+  "section.power_voltage": {
+    "de": "Leistung & Spannung",
+    "en": "Power & voltage"
+  },
+  "section.pcie_traffic": {
+    "de": "PCIe-Verkehr",
+    "en": "PCIe traffic"
+  },
+  "title.page_file": {
+    "de": "Mit Auslagerungsdatei",
+    "en": "With page file"
+  },
+  "title.module_temps": {
+    "de": "Riegel-Temperaturen",
+    "en": "Module temperatures"
+  },
+  "value.cpu_total": {
+    "de": "CPU gesamt",
+    "en": "CPU total"
+  },
+  "value.cpu_core_max": {
+    "de": "Kern mit der höchsten Last",
+    "en": "Busiest core"
+  },
+  "value.cores_average": {
+    "de": "Takt (Ø der Kerne)",
+    "en": "Clock (average of the cores)"
+  },
+  "value.cores_effective": {
+    "de": "Effektiver Takt (Ø, mit Ruhephasen)",
+    "en": "Effective clock (average, with idle phases)"
+  },
+  "value.cores_power": {
+    "de": "Kerne",
+    "en": "Cores"
+  },
+  "value.core_svi2": {
+    "de": "Kern (SVI2 TFN)",
+    "en": "Core (SVI2 TFN)"
+  },
+  "value.core_clock_nr": {
+    "de": "Kern #{0} Takt",
+    "en": "Core #{0} clock"
+  },
+  "value.gpu_memory_junction": {
+    "de": "Speicher (Junction)",
+    "en": "Memory (junction)"
+  },
+  "value.gpu_memory_temp": {
+    "de": "Speicher",
+    "en": "Memory"
+  },
+  "value.gpu_load": {
+    "de": "GPU-Last",
+    "en": "GPU load"
+  },
+  "value.gpu_memory_controller": {
+    "de": "Speicher-Controller",
+    "en": "Memory controller"
+  },
+  "value.gpu_video_engine": {
+    "de": "Video-Engine",
+    "en": "Video engine"
+  },
+  "value.gpu_clock": {
+    "de": "Takt GPU",
+    "en": "GPU clock"
+  },
+  "value.gpu_mem_clock": {
+    "de": "Takt Speicher",
+    "en": "Memory clock"
+  },
+  "value.vram_used": {
+    "de": "VRAM belegt",
+    "en": "VRAM used"
+  },
+  "value.vram_free": {
+    "de": "VRAM frei",
+    "en": "VRAM free"
+  },
+  "value.card_total": {
+    "de": "Karte gesamt",
+    "en": "Whole card"
+  },
+  "value.gpu_ppt": {
+    "de": "Leistung (PPT)",
+    "en": "Power (PPT)"
+  },
+  "value.gpu_voltage": {
+    "de": "Spannung GPU",
+    "en": "GPU voltage"
+  },
+  "value.pcie_rx": {
+    "de": "PCIe empfangen",
+    "en": "PCIe received"
+  },
+  "value.pcie_tx": {
+    "de": "PCIe gesendet",
+    "en": "PCIe sent"
+  },
+  "value.ram_load": {
+    "de": "Belegung",
+    "en": "In use"
+  },
+  "value.used": {
+    "de": "Belegt",
+    "en": "Used"
+  },
+  "value.free": {
+    "de": "Frei",
+    "en": "Free"
+  },
+  "value.cpu_socket": {
+    "de": "CPU-Sockel",
+    "en": "CPU socket"
+  },
+  "value.system": {
+    "de": "System",
+    "en": "System"
+  },
+  "value.vrm": {
+    "de": "VRM (Spannungswandler)",
+    "en": "VRM (voltage regulators)"
+  },
+  "value.temperature_nr": {
+    "de": "Temperatur #{0}",
+    "en": "Temperature #{0}"
+  },
+  "value.v12": {
+    "de": "+12 V",
+    "en": "+12 V"
+  },
+  "value.v5": {
+    "de": "+5 V",
+    "en": "+5 V"
+  },
+  "value.v33": {
+    "de": "+3,3 V",
+    "en": "+3.3 V"
+  },
+  "value.v3_standby": {
+    "de": "+3 V Standby",
+    "en": "+3 V standby"
+  },
+  "value.cmos": {
+    "de": "CMOS-Batterie",
+    "en": "CMOS battery"
+  },
+  "gpu.limited_by": {
+    "de": "Takt begrenzt durch:",
+    "en": "Clock limited by:"
+  },
+  "gpu.limit.temperature": {
+    "de": "Temperatur",
+    "en": "Temperature"
+  },
+  "gpu.limit.temperature.hint": {
+    "de": "Die Karte ist an ihrer Temperaturgrenze und taktet herunter. Lüfter, Gehäuse-Luftstrom oder Staub prüfen.",
+    "en": "The card is at its temperature limit and clocks down. Check the fans, the airflow in the case or dust."
+  },
+  "gpu.limit.power_brake": {
+    "de": "Stromversorgung",
+    "en": "Power supply"
+  },
+  "gpu.limit.power_brake.hint": {
+    "de": "Die Karte bremst, weil Netzteil oder Stromstecker zu wenig Leistung melden. Stecker an Netzteil und Karte prüfen.",
+    "en": "The card brakes because the power supply or its plugs signal too little power. Check the plugs at the power supply and the card."
+  },
+  "gpu.limit.slowdown": {
+    "de": "Notbremse der Karte",
+    "en": "The card's emergency brake"
+  },
+  "gpu.limit.slowdown.hint": {
+    "de": "Die Karte bremst sich selbst – meist zu heiß oder zu wenig Strom. Temperatur und Stromstecker prüfen.",
+    "en": "The card slows itself down – mostly too hot or too little power. Check the temperature and the power plugs."
+  },
+  "gpu.limit.power_limit": {
+    "de": "Leistungsgrenze",
+    "en": "Power limit"
+  },
+  "gpu.limit.power_limit.hint": {
+    "de": "Die Karte zieht so viel Strom, wie sie darf – mehr Takt ginge nur mit höherer Grenze. Unter Volllast normal.",
+    "en": "The card draws as much power as it may – a higher clock would need a higher limit. Normal under full load."
+  },
+  "gpu.limit.setting": {
+    "de": "Takt-Einstellung",
+    "en": "Clock setting"
+  },
+  "gpu.limit.setting.hint": {
+    "de": "Der Takt ist fest eingestellt – vom Treiber oder von einem Programm wie MSI Afterburner.",
+    "en": "The clock is fixed – by the driver or by a program like MSI Afterburner."
+  },
+  "gpu.limit.sync_boost": {
+    "de": "Gleichtakt mehrerer Karten",
+    "en": "Several cards in step"
+  },
+  "gpu.limit.sync_boost.hint": {
+    "de": "Mehrere Karten takten gemeinsam (SLI) – die langsamste bestimmt den Takt.",
+    "en": "Several cards clock together (SLI) – the slowest sets the clock."
+  },
+  "gpu.limit.idle": {
+    "de": "Leerlauf – nichts zu tun",
+    "en": "Idle – nothing to do"
+  },
+  "gpu.limit.idle.hint": {
+    "de": "Keine Last, die Karte spart Strom. Kein Grund zur Sorge.",
+    "en": "No load, the card saves power. Nothing to worry about."
+  },
+  "gpu.limit.nothing": {
+    "de": "nichts – voller Takt",
+    "en": "nothing – full clock"
+  },
+  "gpu.limit.nothing.hint": {
+    "de": "Die Karte taktet so hoch, wie sie bei dieser Last kann.",
+    "en": "The card clocks as high as it can at this load."
+  },
+  "gpu.power_limit": {
+    "de": "Leistungsgrenze",
+    "en": "Power limit"
+  },
+  "gpu.pcie": {
+    "de": "PCIe-Anbindung",
+    "en": "PCIe link"
+  },
+  "gpu.pcie.idle": {
+    "de": "(Leerlauf)",
+    "en": "(idle)"
+  },
+  "gpu.pcie.full": {
+    "de": "Die Karte kann {link} – volle Anbindung. Im Leerlauf schaltet sie herunter, das ist normal.",
+    "en": "The card can do {link} – full link. When idle it shifts down, that is normal."
+  },
+  "gpu.pcie.narrow": {
+    "de": "Die Karte kann {link}, läuft aber nur mit x{width} – steckt sie im richtigen Steckplatz (meist dem obersten langen)?",
+    "en": "The card can do {link} but runs at x{width} only – is it in the right slot (mostly the top long one)?"
+  },
+  "gpu.pcie.slow_busy": {
+    "de": "Die Karte arbeitet, läuft aber langsamer als {link} – Riser-Kabel oder Kontakt im Steckplatz?",
+    "en": "The card is busy but runs slower than {link} – a riser cable or the contact in the slot?"
+  },
+  "gpu.pcie.slot": {
+    "de": "Die Karte kann {card}, der Steckplatz nur {slot}.",
+    "en": "The card can do {card}, the slot only {slot}."
+  },
+  "gpu.box.help": {
+    "de": "Direkt vom Nvidia-Treiber (NVML), jede Runde neu. Die Leistungsgrenze ist die, die der Treiber gerade durchsetzt.",
+    "en": "Straight from the Nvidia driver (NVML), new each round. The power limit is the one the driver enforces right now."
+  },
+  "ram.running": {
+    "de": "Arbeitsspeicher läuft mit",
+    "en": "Memory runs at"
+  },
+  "ram.rated": {
+    "de": "– Nennwert der Riegel {rated} MT/s:",
+    "en": "– the modules are rated {rated} MT/s:"
+  },
+  "ram.xmp_on": {
+    "de": "XMP greift",
+    "en": "XMP works"
+  },
+  "ram.xmp_off": {
+    "de": "XMP greift nicht",
+    "en": "XMP does not work"
+  },
+  "ram.as_rated": {
+    "de": "passt",
+    "en": "as rated"
+  },
+  "ram.below": {
+    "de": "darunter",
+    "en": "below that"
+  },
+  "ram.hint.xmp_on": {
+    "de": "Würde hier 2.133 oder 2.400 stehen, wäre XMP im BIOS aus oder nach einem BIOS-Update zurückgesetzt. Die Werte kommen aus Windows (WMI), ohne Treiber.",
+    "en": "If this said 2,133 or 2,400, XMP would be off in the BIOS or reset by a BIOS update. The values come from Windows (WMI), without a driver."
+  },
+  "ram.hint.xmp_off": {
+    "de": "XMP ist im BIOS aus – oft nach einem BIOS-Update zurückgesetzt. Im BIOS XMP einschalten (bei MSI „A-XMP“, sonst auch DOCP oder EXPO), dann laufen die Riegel mit {rated} MT/s. Die Werte kommen aus Windows (WMI), ohne Treiber.",
+    "en": "XMP is off in the BIOS – often reset by a BIOS update. Switch XMP on in the BIOS (MSI calls it “A-XMP”, others DOCP or EXPO) and the modules run at {rated} MT/s. The values come from Windows (WMI), without a driver."
+  },
+  "ram.hint.plain": {
+    "de": "Die Werte kommen aus Windows (WMI), ohne Treiber.",
+    "en": "The values come from Windows (WMI), without a driver."
+  },
+  "ram.reading": {
+    "de": "Takt des Arbeitsspeichers wird gelesen …",
+    "en": "Reading the memory's speed …"
+  },
+  "ram.unknown": {
+    "de": "Windows nennt keinen Takt des Arbeitsspeichers.",
+    "en": "Windows names no memory speed."
+  },
+  "ram.help": {
+    "de": "Takt jetzt: der langsamste Riegel laut Windows. Nennwert: aus der Teilenummer der Riegel (ihr XMP-Takt) – Windows kennt bei ausgeschaltetem XMP oft nur den Takt ohne XMP.",
+    "en": "Speed now: the slowest module as Windows reports it. Rated: from the modules' part number (their XMP speed) – with XMP off Windows often knows only the speed without XMP."
+  },
+  "volt.legend": {
+    "de": "Spannungen mit Ampel:",
+    "en": "Voltages with a traffic light:"
+  },
+  "volt.green": {
+    "de": "grün",
+    "en": "green"
+  },
+  "volt.green_means": {
+    "de": "= innerhalb der ATX-Toleranz (±5 %),",
+    "en": "= within the ATX tolerance (±5 %),"
+  },
+  "volt.yellow": {
+    "de": "gelb",
+    "en": "yellow"
+  },
+  "volt.yellow_means": {
+    "de": "= knapp daneben.",
+    "en": "= slightly off."
+  },
+  "volt.help": {
+    "de": "Gilt für +12 V, +5 V, +3,3 V und +3 V Standby (Sollwert 3,3 V). Mehr als 20 % daneben bleibt ohne Farbe – dann rechnet eher etwas falsch um, als dass die Spannung so weit daneben liegt. Kennt LibreHardwareMonitor dein Board nicht, fehlen +12 V und +5 V; die Umrechnung lässt sich in detail_window.json unter „conversions“ nachtragen.",
+    "en": "For +12 V, +5 V, +3.3 V and +3 V standby (3.3 V nominal). More than 20 % off gets no colour – then something converts wrongly rather than the voltage being that far off. If LibreHardwareMonitor does not know your board, +12 V and +5 V are missing; the conversion can be added in detail_window.json under “conversions”."
+  },
+  "hw.field.video_memory": {
+    "de": "Grafikspeicher",
+    "en": "Video memory"
+  },
+  "hw.field.pcie_link": {
+    "de": "PCIe-Anbindung",
+    "en": "PCIe link"
+  },
+  "hw.field.link_speed": {
+    "de": "SATA-Tempo",
+    "en": "SATA speed"
+  },
+  "hw.field.health": {
+    "de": "Zustand",
+    "en": "Health"
+  },
+  "hw.field.connection": {
+    "de": "Verbindung",
+    "en": "Connection"
+  },
+  "hw.field.bios_age": {
+    "de": "BIOS-Alter",
+    "en": "BIOS age"
+  },
+  "hw.field.speed_now": {
+    "de": "Takt jetzt",
+    "en": "Speed now"
+  },
+  "hw.explain.video_memory": {
+    "de": "Eigener Speicher der Grafikkarte, laut Nvidia-Treiber.",
+    "en": "The graphics card's own memory, as the Nvidia driver reports it."
+  },
+  "hw.explain.pcie_link": {
+    "de": "Generation und Zahl der Leitungen (Lanes), mit denen das Gerät angebunden ist – und ob es die volle Anbindung bekommt.",
+    "en": "Generation and number of lanes the device is connected with – and whether it gets the full link."
+  },
+  "hw.explain.link_speed": {
+    "de": "Mit welchem Tempo das Laufwerk am SATA-Anschluss läuft – und ob es schneller könnte (alter Anschluss oder altes Kabel).",
+    "en": "The speed the drive runs at on its SATA port – and whether it could do more (an old port or cable)."
+  },
+  "hw.explain.health": {
+    "de": "Zustand nach den SMART-Werten, wie im Tab Laufwerke.",
+    "en": "Health by the SMART values, as in the Drives tab."
+  },
+  "hw.explain.connection": {
+    "de": "Ob der Adapter verbunden ist und mit welchem Tempo (das, was er mit dem Router oder Switch ausgehandelt hat).",
+    "en": "Whether the adapter is connected and how fast (what it agreed on with the router or switch)."
+  },
+  "hw.explain.bios_age": {
+    "de": "Wie alt das BIOS ist. Ab 12 Monaten lohnt ein Blick auf die Seite des Herstellers – Updates beheben oft Abstürze und Fehler.",
+    "en": "How old the BIOS is. From 12 months on a look at the maker's page is worthwhile – updates often fix crashes and bugs."
+  },
+  "hw.explain.speed_now": {
+    "de": "Takt jetzt gegen den Nennwert der Riegel (bei XMP-Riegeln aus der Teilenummer).",
+    "en": "Speed now against what the modules are rated for (for XMP modules from the part number)."
+  },
+  "hw.name.memory_total": {
+    "de": "Gesamt",
+    "en": "Total"
+  },
+  "hw.value.bios_new": {
+    "de": "{age} – aktuell",
+    "en": "{age} – up to date"
+  },
+  "hw.value.bios_old": {
+    "de": "{age} – ein BIOS-Update könnte sich lohnen",
+    "en": "{age} – a BIOS update may be worth a look"
+  },
+  "hw.age.new": {
+    "de": "weniger als ein Monat",
+    "en": "less than a month"
+  },
+  "hw.age.month": {
+    "de": "1 Monat",
+    "en": "1 month"
+  },
+  "hw.age.months": {
+    "de": "{n} Monate",
+    "en": "{n} months"
+  },
+  "hw.age.year": {
+    "de": "1 Jahr",
+    "en": "1 year"
+  },
+  "hw.age.years": {
+    "de": "{n} Jahre",
+    "en": "{n} years"
+  },
+  "hw.age.and": {
+    "de": "{a} und {b}",
+    "en": "{a} and {b}"
+  },
+  "hw.value.speed_xmp_on": {
+    "de": "{now} MT/s – wie vorgesehen, XMP an",
+    "en": "{now} MT/s – as rated, XMP on"
+  },
+  "hw.value.speed_xmp_off": {
+    "de": "{now} MT/s – Nennwert {rated} MT/s, XMP aus",
+    "en": "{now} MT/s – rated {rated} MT/s, XMP off"
+  },
+  "hw.value.speed_below": {
+    "de": "{now} MT/s – Nennwert {rated} MT/s",
+    "en": "{now} MT/s – rated {rated} MT/s"
+  },
+  "hw.value.speed_as_rated": {
+    "de": "{now} MT/s – wie vorgesehen",
+    "en": "{now} MT/s – as rated"
+  },
+  "hw.value.line_xmp_on": {
+    "de": "läuft mit {now} MT/s (XMP an)",
+    "en": "running at {now} MT/s (XMP on)"
+  },
+  "hw.value.line_xmp_off": {
+    "de": "läuft mit {now} MT/s (XMP aus)",
+    "en": "running at {now} MT/s (XMP off)"
+  },
+  "hw.value.line": {
+    "de": "läuft mit {now} MT/s",
+    "en": "running at {now} MT/s"
+  },
+  "hw.value.link_narrow": {
+    "de": "{link} – die Karte kann x{width}",
+    "en": "{link} – the card can do x{width}"
+  },
+  "hw.value.link_slot": {
+    "de": "{link} – die Karte kann {card}, der Steckplatz weniger",
+    "en": "{link} – the card can do {card}, the slot less"
+  },
+  "hw.value.link_full_card": {
+    "de": "{link} – volle Anbindung (die Karte kann {link})",
+    "en": "{link} – full (the card can do {link})"
+  },
+  "hw.value.link_full": {
+    "de": "{link} – volle Anbindung",
+    "en": "{link} – full"
+  },
+  "hw.value.link_slower": {
+    "de": "{link} – das Laufwerk kann {max}",
+    "en": "{link} – the drive can do {max}"
+  },
+  "hw.value.sata_up_to": {
+    "de": "bis {speed}",
+    "en": "up to {speed}"
+  },
+  "hw.value.sata_full": {
+    "de": "{speed} – volle Geschwindigkeit",
+    "en": "{speed} – full speed"
+  },
+  "hw.value.sata_slower": {
+    "de": "{speed} – das Laufwerk kann {max}",
+    "en": "{speed} – the drive can do {max}"
+  },
+  "hw.value.connected_at": {
+    "de": "verbunden, {speed}",
+    "en": "connected, {speed}"
+  },
+  "hw.value.connected": {
+    "de": "verbunden",
+    "en": "connected"
+  },
+  "hw.value.not_connected": {
+    "de": "nicht verbunden",
+    "en": "not connected"
+  },
+  "hw.value.health_life": {
+    "de": "{status} · {life} % Lebensdauer übrig",
+    "en": "{status} · {life} % life left"
   }
 }

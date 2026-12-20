@@ -20,6 +20,7 @@ use kit::t;
 use serde_json::{Map, Value, json};
 
 use crate::bridge::{self, Bridge};
+use crate::content;
 use crate::energy::{self, EnergyLog, MinuteLog, PlugLog};
 use crate::fans::{self, Controller, Fans};
 use crate::history::History;
@@ -293,6 +294,8 @@ fn session(rt: &Runtime<Monitor>, b: &Bridge, history: &mut History) -> Result<(
         app::log("the bridge runs without admin rights – CPU and motherboard values are missing");
     }
     let nvml = Nvml::open();
+    // The conversions of `detail_window.json` for boards LHM does not know – read again when the file changes.
+    let mut conversions = Conversions::default();
     let mut energy = EnergyLog::load(app::data_dir().join(ENERGY_FILE));
     let mut plug_log = PlugLog::load(app::data_dir().join(PLUG_FILE));
     let mut minutes = MinuteLog::load(app::data_dir().join(MINUTES_FILE));
@@ -358,10 +361,11 @@ fn session(rt: &Runtime<Monitor>, b: &Bridge, history: &mut History) -> Result<(
             _ => json!({"cmd": "read", "types": types}),
         };
         // No `?` in this loop: an error ends it with `break`, so that the fans and the logs are seen to below.
-        let reading = match b.ask(command) {
+        let mut reading = match b.ask(command) {
             Ok(answer) => Reading::parse(&answer),
             Err(why) => break Err(why),
         };
+        content::convert(conversions.current(), &mut reading.hardware);
         if !later {
             // The taskbar has its values; now the rest – the bridge goes on answering meanwhile.
             if let Err(why) = b.ask(json!({"cmd": "open", "groups": sensors::LATER_GROUPS})) {
@@ -446,7 +450,7 @@ fn session(rt: &Runtime<Monitor>, b: &Bridge, history: &mut History) -> Result<(
 
         // The window, if one is open: what it shows.
         if let Some(window) = rt.with(|p, _| p.window.clone()) {
-            if matches!(want.view.as_str(), "health" | "overview") && drives_read.is_none_or(|t| t.elapsed() >= HEALTH_EVERY) {
+            if matches!(want.view.as_str(), "health" | "overview" | "hardware_data") && drives_read.is_none_or(|t| t.elapsed() >= HEALTH_EVERY) {
                 drives = b.ask(json!({"cmd": "drives"})).ok();
                 drives_read = Some(Instant::now());
             }
@@ -516,10 +520,11 @@ fn session(rt: &Runtime<Monitor>, b: &Bridge, history: &mut History) -> Result<(
                 minutes: power_view.then(|| minutes.estimate.clone()),
                 plug_minutes: power_view.then(|| minutes.plug.clone()),
                 fans,
-                drives: matches!(want.view.as_str(), "health" | "overview").then(|| drives.clone()).flatten(),
+                drives: matches!(want.view.as_str(), "health" | "overview" | "hardware_data").then(|| drives.clone()).flatten(),
                 started: history.started,
                 history: wanted.iter().filter_map(|id| history.series(id, unix)).collect(),
                 own: own_values(history, estimate, plug_watts),
+                gpu: nvml.as_ref().map(Nvml::facts),
             };
             let _ = window.send(&ToWindow::State(Box::new(state)));
         }
@@ -543,6 +548,34 @@ fn session(rt: &Runtime<Monitor>, b: &Bridge, history: &mut History) -> Result<(
     plug_log.save();
     minutes.save();
     result
+}
+
+/// The conversions of `detail_window.json`, read again when the file has changed (a look at its time each round).
+#[derive(Default)]
+struct Conversions {
+    read: Option<SystemTime>,
+    list: Vec<content::Conversion>,
+}
+
+impl Conversions {
+    fn current(&mut self) -> &[content::Conversion] {
+        let file = content::file();
+        let changed = std::fs::metadata(&file).and_then(|m| m.modified()).ok();
+        if changed != self.read {
+            self.read = changed;
+            match std::fs::read_to_string(&file).map_err(|e| e.to_string()).and_then(|t| content::conversions(&t)) {
+                Ok(list) => {
+                    self.list = list;
+                    if !self.list.is_empty() {
+                        app::log(&format!("conversions for {} motherboard(s) from {}", self.list.len(), file.display()));
+                    }
+                }
+                // Half saved or a typo: said in the log, the conversions read before stay until the file is right.
+                Err(e) => app::log(&format!("conversions in {}: {e}", file.display())),
+            }
+        }
+        &self.list
+    }
 }
 
 /// Whether the window's view shows a device's values.

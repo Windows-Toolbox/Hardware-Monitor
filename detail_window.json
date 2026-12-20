@@ -6,62 +6,88 @@
     "  a value:           {\"sensor\": \"GPU Hot Spot\"}  – the name LibreHardwareMonitor gives it",
     "  * as wildcard:     {\"sensor\": \"Fan #*\"}  – all fans",
     "  type:              {\"sensor\": \"GPU Core\", \"type\": \"Clock\"}  – only if the name exists several times",
-    "  own label:         {\"sensor\": \"Package\", \"text\": \"CPU total\"}  – or an id of assets\\i18n.json",
+    "  own label:         {\"sensor\": \"Package\", \"text\": \"CPU total\"}  – or an id of assets\\i18n.json; {0} in it is",
+    "                     what the * stood for: {\"sensor\": \"Temperature #*\", \"text\": \"Temp. #{0}\"}",
     "  leave some out:    {\"sensor\": \"CPU Core #*\", \"exclude\": \"*Distance*\"}",
     "  a group:           {\"device\": \"drive\", \"values\": [...]}  – once per device; device: cpu, gpu, ram, motherboard,",
-    "                     drive, network, battery, other; \"name\": \"Intel*\" only devices of that name; \"title\": own heading",
-    "  a section:         {\"section\": \"section.fans\", \"values\": [...], \"one_row\": true}  – folds shut; one_row puts",
-    "                     values of the same name into one row (Fan #1: speed, then the control as a bar)",
+    "                     drive, network, battery, other; \"name\": \"Intel*\" only devices of that name; \"title\": own heading;",
+    "                     \"together\": true all devices under that one heading; \"shut\": true folded at the start",
+    "  a section:         {\"section\": \"section.fans\", \"values\": [...], \"one_row\": true, \"shut\": true}  – folds; one_row puts",
+    "                     values of the same name into one row (Fan #1: speed, then the control as a bar); shut: folded at the start",
     "  a tab of its own:  {\"title\": \"tab.power\", \"view\": \"power\"}  – overview, power, fans, health (the drives),",
     "                     hardware_data, all (\"all\": everything LibreHardwareMonitor finds, for looking up names)",
     "  a line below:      \"hint\": \"hint.fans_moved\", \"hint_tab\": \"tab.fans\"  – on a tab, a text with a link to a tab",
+    "  a box above:       \"box\": \"gpu\" (clock limit, power limit, PCIe), \"ram\" (speed, XMP), \"voltages\" (their colours)",
     "",
     "What a PC does not have is simply not shown; a tab whose devices the PC has none of is hidden.",
     "explanations: [sensor type, pattern, text id] – the text in the footer when the mouse is over a value; the first",
-    "whose pattern (a regular expression) matches the whole name; {0}, {1} = what its brackets caught."
+    "whose pattern (a regular expression) matches the whole name; {0}, {1} = what its brackets caught.",
+    "conversions: for motherboards LibreHardwareMonitor does not know – there +12V and +5V come as raw values (about 1 V).",
+    "On a board whose name matches \"board\" the raw value times \"factor\" becomes the value \"name\" (+12V, +5V get the",
+    "colours of the ATX tolerance). The factors come from the board's maker (or LHM's list of boards); a value LHM already",
+    "has is never replaced. Read by the monitor when the file changes."
   ],
   "tabs": [
     {"title": "tab.overview", "view": "overview"},
     {"title": "tab.cpu", "groups": [
       {"device": "cpu", "values": [
-        {"sensor": "CPU Total"},
-        {"sensor": "CPU Core Max"},
-        {"sensor": "Package", "type": "Power"},
-        {"sensor": "CPU Package", "type": "Power"},
-        {"sensor": "CPU Cores", "type": "Power"},
-        {"sensor": "Cores (Average)"},
-        {"sensor": "Cores (Average Effective)"},
-        {"sensor": "CPU Core #*", "type": "Clock"},
-        {"sensor": "Core (Tctl/Tdie)"},
-        {"sensor": "CCD* (Tdie)"},
-        {"sensor": "CPU Package", "type": "Temperature"},
-        {"sensor": "Core Max", "type": "Temperature"},
-        {"sensor": "CPU Core #*", "type": "Temperature", "exclude": "*Distance to TjMax"},
-        {"sensor": "Core (SVI2 TFN)"},
-        {"sensor": "SoC (SVI2 TFN)"},
-        {"sensor": "CPU Core", "type": "Voltage"},
-        {"sensor": "Bus Speed"}
+        {"section": "section.load_clock", "values": [
+          {"sensor": "CPU Total", "text": "value.cpu_total"},
+          {"sensor": "CPU Core Max", "type": "Load", "text": "value.cpu_core_max"},
+          {"sensor": "Cores (Average)", "text": "value.cores_average"},
+          {"sensor": "Cores (Average Effective)", "text": "value.cores_effective"}
+        ]},
+        {"section": "section.temperature", "values": [
+          {"sensor": "Core (Tctl/Tdie)"},
+          {"sensor": "CCD* (Tdie)"},
+          {"sensor": "CPU Package", "type": "Temperature"},
+          {"sensor": "Core Max", "type": "Temperature"},
+          {"sensor": "CPU Core #*", "type": "Temperature", "exclude": "*Distance to TjMax"}
+        ]},
+        {"section": "section.power", "values": [
+          {"sensor": "Package", "type": "Power"},
+          {"sensor": "CPU Package", "type": "Power"},
+          {"sensor": "CPU Cores", "type": "Power", "text": "value.cores_power"}
+        ]},
+        {"section": "section.voltage", "values": [
+          {"sensor": "Core (SVI2 TFN)", "text": "value.core_svi2"},
+          {"sensor": "SoC (SVI2 TFN)"},
+          {"sensor": "CPU Core", "type": "Voltage"}
+        ]},
+        {"section": "section.per_core", "shut": true, "values": [
+          {"sensor": "Core #*", "type": "Clock", "exclude": "*Effective*", "text": "value.core_clock_nr"},
+          {"sensor": "CPU Core #*", "type": "Clock", "text": "value.core_clock_nr"}
+        ]}
       ]}
     ]},
-    {"title": "tab.gpu", "groups": [
+    {"title": "tab.gpu", "box": "gpu", "groups": [
       {"device": "gpu", "values": [
-        {"sensor": "GPU Core", "type": "Temperature"},
-        {"sensor": "GPU Hot Spot"},
-        {"sensor": "GPU Core", "type": "Load", "text": "value.gpu_core_load"},
-        {"sensor": "GPU Memory Controller"},
-        {"sensor": "GPU Video Engine"},
-        {"sensor": "GPU Bus"},
-        {"sensor": "GPU Power", "type": "Load"},
-        {"sensor": "GPU Board Power"},
-        {"sensor": "GPU Package"},
-        {"sensor": "GPU Core", "type": "Clock", "text": "value.gpu_core_clock"},
-        {"sensor": "GPU Memory", "type": "Clock", "text": "value.gpu_memory_clock"},
-        {"sensor": "GPU Core Voltage"},
-        {"sensor": "GPU Memory Used"},
-        {"sensor": "GPU Memory Free"},
-        {"sensor": "GPU Memory Total"},
-        {"sensor": "GPU PCIe Rx"},
-        {"sensor": "GPU PCIe Tx"}
+        {"section": "section.temperature", "values": [
+          {"sensor": "GPU Core", "type": "Temperature"},
+          {"sensor": "GPU Hot Spot"},
+          {"sensor": "GPU Memory Junction", "text": "value.gpu_memory_junction"},
+          {"sensor": "GPU Memory", "type": "Temperature", "text": "value.gpu_memory_temp"}
+        ]},
+        {"section": "section.load_clock", "values": [
+          {"sensor": "GPU Core", "type": "Load", "text": "value.gpu_load"},
+          {"sensor": "GPU Memory Controller", "text": "value.gpu_memory_controller"},
+          {"sensor": "GPU Video Engine", "text": "value.gpu_video_engine"},
+          {"sensor": "GPU Core", "type": "Clock", "text": "value.gpu_clock"},
+          {"sensor": "GPU Memory", "type": "Clock", "text": "value.gpu_mem_clock"}
+        ]},
+        {"section": "section.video_memory", "shut": true, "values": [
+          {"sensor": "GPU Memory Used", "text": "value.vram_used"},
+          {"sensor": "GPU Memory Free", "text": "value.vram_free"}
+        ]},
+        {"section": "section.power_voltage", "values": [
+          {"sensor": "GPU Package", "type": "Power", "text": "value.card_total"},
+          {"sensor": "GPU PPT", "type": "Power", "text": "value.gpu_ppt"},
+          {"sensor": "GPU Core Voltage", "text": "value.gpu_voltage"}
+        ]},
+        {"section": "section.pcie_traffic", "shut": true, "values": [
+          {"sensor": "GPU PCIe Rx", "text": "value.pcie_rx"},
+          {"sensor": "GPU PCIe Tx", "text": "value.pcie_tx"}
+        ]}
       ]},
       {"device": "gpu", "name": "Intel*", "values": [
         {"sensor": "GPU Power", "type": "Power"},
@@ -72,36 +98,45 @@
         {"sensor": "D3D Shared Memory Total"}
       ]}
     ], "hint": "hint.fans_moved", "hint_tab": "tab.fans"},
-    {"title": "tab.ram", "groups": [
+    {"title": "tab.ram", "box": "ram", "groups": [
       {"device": "ram", "name": "Total Memory", "title": "title.memory", "values": [
-        {"sensor": "Memory", "type": "Load", "text": "value.load"},
-        {"sensor": "Memory Used"},
-        {"sensor": "Memory Available"}
+        {"sensor": "Memory", "type": "Load", "text": "value.ram_load"},
+        {"sensor": "Memory Used", "text": "value.used"},
+        {"sensor": "Memory Available", "text": "value.free"}
       ]},
-      {"device": "ram", "name": "Virtual Memory", "title": "title.with_page_file", "values": [
-        {"sensor": "Memory", "type": "Load", "text": "value.load"},
-        {"sensor": "Memory Used"},
-        {"sensor": "Memory Available"}
+      {"device": "ram", "name": "Virtual Memory", "title": "title.page_file", "shut": true, "values": [
+        {"sensor": "Memory", "type": "Load", "text": "value.ram_load"},
+        {"sensor": "Memory Used", "text": "value.used"}
       ]},
-      {"device": "ram", "values": [
-        {"sensor": "DIMM #*"},
-        {"sensor": "Capacity"}
+      {"device": "ram", "together": true, "title": "title.module_temps", "values": [
+        {"sensor": "DIMM #*", "type": "Temperature"}
       ]}
     ]},
-    {"title": "tab.motherboard", "groups": [
+    {"title": "tab.motherboard", "box": "voltages", "groups": [
       {"device": "motherboard", "values": [
-        {"sensor": "CPU", "type": "Temperature"},
-        {"sensor": "Motherboard"},
-        {"sensor": "VRM"},
-        {"sensor": "Auxiliary*"},
-        {"sensor": "Temperature #*", "type": "Temperature"},
-        {"sensor": "Vcore"},
-        {"sensor": "+12V"},
-        {"sensor": "+5V"},
-        {"sensor": "+3.3V"},
-        {"sensor": "+3V Standby"},
-        {"sensor": "+1.8V"},
-        {"sensor": "Chipset 1.05V"}
+        {"section": "section.temperature", "values": [
+          {"sensor": "CPU", "type": "Temperature", "text": "value.cpu_socket"},
+          {"sensor": "System", "type": "Temperature"},
+          {"sensor": "Motherboard", "type": "Temperature", "text": "value.system"},
+          {"sensor": "VRM", "type": "Temperature", "text": "value.vrm"},
+          {"sensor": "VRM MOS", "type": "Temperature", "text": "value.vrm"},
+          {"sensor": "Chipset", "type": "Temperature"},
+          {"sensor": "PCH", "type": "Temperature"},
+          {"sensor": "Auxiliary*", "type": "Temperature"},
+          {"sensor": "Temperature #*", "type": "Temperature", "text": "value.temperature_nr"}
+        ]},
+        {"section": "section.voltage", "values": [
+          {"sensor": "Vcore"},
+          {"sensor": "+12V", "type": "Voltage", "text": "value.v12"},
+          {"sensor": "+5V", "type": "Voltage", "text": "value.v5"},
+          {"sensor": "+3.3V", "type": "Voltage", "text": "value.v33"},
+          {"sensor": "+3V Standby", "text": "value.v3_standby"},
+          {"sensor": "3VSB", "text": "value.v3_standby"},
+          {"sensor": "VBat", "text": "value.cmos"},
+          {"sensor": "CMOS Battery", "text": "value.cmos"},
+          {"sensor": "+1.8V"},
+          {"sensor": "Chipset 1.05V"}
+        ]}
       ]}
     ], "hint": "hint.fans_moved", "hint_tab": "tab.fans"},
     {"title": "tab.drives", "view": "health"},
@@ -131,6 +166,12 @@
     {"title": "tab.power", "view": "power"},
     {"title": "tab.fans", "view": "fans"},
     {"title": "tab.hardware_data", "view": "hardware_data"}
+  ],
+  "conversions": [
+    {"board": "*MS-7D54*", "values": [
+      {"sensor": "Voltage #5", "type": "Voltage", "name": "+12V", "factor": 12},
+      {"sensor": "Voltage #2", "type": "Voltage", "name": "+5V", "factor": 5}
+    ]}
   ],
   "explanations": [
     ["Temperature", "Core \\(Tctl/Tdie\\)", "explain.temp.tctl_tdie"],

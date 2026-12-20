@@ -26,8 +26,10 @@ mod link;
 mod monitor;
 mod nvml;
 mod overview_view;
+mod panels;
 mod plug;
 mod power_view;
+mod probe;
 mod sensors;
 mod window;
 

@@ -21,7 +21,8 @@ pub const ARGUMENT: &str = "--window";
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
 pub struct Want {
     /// "list" (values of `devices`), "overview" (the tiles: values of `devices` and the drives' health), "power",
-    /// "fans", "health" (the drives' health and their values), or "" (nothing: minimized, hardware data).
+    /// "fans", "health" (the drives' health and their values), "hardware_data" (only the drives' health, for their
+    /// fields), or "" (nothing: minimized).
     pub view: String,
     /// For "list" and "overview": the devices – `None` = all ("all" tab).
     #[serde(default)]
@@ -185,4 +186,8 @@ pub struct State {
     /// The monitor's own values (`OWN_PLUG`, `OWN_ESTIMATE`) with their minimum and maximum.
     #[serde(default)]
     pub own: Vec<crate::sensors::Sensor>,
+    /// The Nvidia card straight from its driver: why the clock is held back, power limit, PCIe link (the GPU tab's
+    /// box) – `None` without one.
+    #[serde(default)]
+    pub gpu: Option<crate::nvml::Facts>,
 }
