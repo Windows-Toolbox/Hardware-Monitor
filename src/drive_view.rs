@@ -224,6 +224,24 @@ fn lhm_device<'a>(d: &Drive, hardware: &'a [Hardware]) -> Option<&'a Hardware> {
         .copied()
 }
 
+/// The forecast in words: "about 5 years at 20 GB a day".
+fn outlook_words(o: &crate::drive_log::Outlook) -> String {
+    use crate::drive_log::{MAX_YEARS, Outlook};
+    match o {
+        Outlook::Waiting(days) => t!("health.outlook.waiting", days = days),
+        Outlook::NoWear => t!("health.outlook.no_wear"),
+        Outlook::Idle => t!("health.outlook.idle"),
+        Outlook::Years { years, gb_per_day } => {
+            let rate = num(*gb_per_day, if *gb_per_day < 10.0 { 1 } else { 0 });
+            if *years > MAX_YEARS {
+                t!("health.outlook.more", years = num(MAX_YEARS, 0), rate = rate)
+            } else {
+                t!("health.outlook.years", years = num(*years, if *years < 3.0 { 1 } else { 0 }), rate = rate)
+            }
+        }
+    }
+}
+
 /// "42 °C  ·  Min 36 °C · Max 52 °C".
 fn with_extremes(s: &Sensor) -> String {
     let now = fmt_value(&s.kind, s.value);
@@ -312,6 +330,9 @@ impl DriveView {
             ("reads", d.reads.map_or("–".to_string(), fmt_gb), None),
             ("writes", d.writes.map_or("–".to_string(), fmt_gb), None),
         ];
+        // How long it lasts at the rate it is written lately (`drive_log`).
+        let outlook = state.drive_days.as_ref().and_then(|m| crate::drive_log::outlook(d, m.get(&crate::drive_log::key(d)).map_or(&[][..], Vec::as_slice)));
+        let outlook_text = outlook.as_ref().map(outlook_words);
         // What it does right now (LHM).
         let device = state.hardware.as_deref().and_then(|h| lhm_device(d, h));
         let sensor = |kind: &str, names: &[&str]| device.and_then(|h| names.iter().find_map(|n| h.sensors.iter().find(|s| s.kind == kind && s.name == *n)));
@@ -357,6 +378,9 @@ impl DriveView {
                     for (name, value, _) in &fields {
                         lines.push(format!("  {}: {}", t!(&format!("health.field.{name}")), value.trim_start_matches(['●', ' '])));
                     }
+                    if let Some(text) = &outlook_text {
+                        lines.push(format!("  {}: {text}", t!("health.outlook")));
+                    }
                     lines.push(String::new());
                     lines.push(["id", "attribute", "current", "worst", "threshold", "raw"].map(|c| t!(&format!("health.col.{c}"))).join("\t"));
                     for a in &d.attributes {
@@ -367,6 +391,21 @@ impl DriveView {
                 }
             });
         });
+
+        if let (Some(o), Some(text)) = (&outlook, &outlook_text) {
+            ui.add_space(6.0);
+            let short = matches!(o, crate::drive_log::Outlook::Years { years, .. } if *years < 1.0);
+            let r = ui
+                .horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing.x = 0.0;
+                    ui.label(RichText::new(format!("{}  ", t!("health.outlook"))).size(12.0).color(ui::muted(ui)));
+                    ui.label(if short { RichText::new(text).color(ui::warn(ui)) } else { RichText::new(text) });
+                })
+                .response;
+            if r.contains_pointer() {
+                out.footer = Some(t!("health.outlook.help", days = crate::drive_log::MIN_DAYS));
+            }
+        }
 
         if !live.is_empty() {
             ui.add_space(8.0);

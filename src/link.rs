@@ -59,6 +59,10 @@ pub enum ToMonitor {
     CpuFan { id: String, on: bool },
     /// "Boost": this fan at 100 % for `fans::BOOST`, then as set again.
     Boost { id: String },
+    /// A motherboard header marked as pump, or not any more.
+    Pump { id: String, on: bool },
+    /// "Check" / "Check all": these headers 100 %, then 40 %, their speed measured (`fans::Controller::check`).
+    Check { ids: Vec<String> },
     /// The privacy switch in the window's header: on or off (not "toggle" – two quick clicks stay right).
     Privacy { on: bool },
     /// Size and position when the window closes: "WxH+X+Y" in pixels (the format of the Python version).
@@ -132,6 +136,15 @@ pub struct Fan {
     /// Marked as CPU fan.
     #[serde(default)]
     pub cpu: bool,
+    /// Marked as pump.
+    #[serde(default)]
+    pub pump: bool,
+    /// A pump that stopped (0 rpm after turning – `fans::PumpWatch`).
+    #[serde(default)]
+    pub stopped: bool,
+    /// Its last check (`note` is "check" while one runs).
+    #[serde(default)]
+    pub check: Option<crate::fans::CheckResult>,
     /// Its entry of `fan_control` (missing = the defaults).
     pub config: Option<Value>,
 }
@@ -177,6 +190,9 @@ pub struct State {
     pub fans: Vec<Fan>,
     /// The last drive health reading (the bridge's `drives` answer) – only while the drives or the overview are shown.
     pub drives: Option<Value>,
+    /// The drives' logged days (`drive_log`), for the forecast – with `drives`.
+    #[serde(default)]
+    pub drive_days: Option<std::collections::BTreeMap<String, Vec<crate::drive_log::Day>>>,
     /// When the monitor started (seconds since 1970): the minimum and maximum count from then until a reset.
     #[serde(default)]
     pub started: u64,

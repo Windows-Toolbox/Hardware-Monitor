@@ -339,6 +339,22 @@
     "de": "Lüfter {name}: kurz aufgedreht (100 %)",
     "en": "Fan {name}: boosted (100 %)"
   },
+  "page.fan.check": {
+    "de": "Lüfter {name}: wird geprüft (100 %, dann 40 %)",
+    "en": "Fan {name}: being checked (100 %, then 40 %)"
+  },
+  "page.pump.stopped": {
+    "de": "Pumpe {name} steht: 0 U/min!",
+    "en": "Pump {name} has stopped: 0 rpm!"
+  },
+  "pump.stopped.title": {
+    "de": "Hardware Monitor: Pumpe steht",
+    "en": "Hardware Monitor: pump stopped"
+  },
+  "pump.stopped.text": {
+    "de": "Die Pumpe „{name}“ meldet 0 U/min – eben lief sie noch.\n\nOhne Pumpe wird die CPU schnell heiß. Prüfe die Wasserkühlung (Stecker, Stromanschluss der Pumpe) und behalte die CPU-Temperatur im Blick.",
+    "en": "The pump “{name}” reports 0 rpm – it was running a moment ago.\n\nWithout the pump the CPU gets hot quickly. Check the water cooling (plug, the pump's power) and keep an eye on the CPU temperature."
+  },
   "page.taskbar": {
     "de": "Taskleiste",
     "en": "Taskbar"
@@ -1122,6 +1138,94 @@
   "fans.boost.help": {
     "de": "{seconds} Sekunden mit 100 %, dann wieder wie eingestellt – so hörst du, welcher Lüfter an diesem Anschluss hängt.",
     "en": "{seconds} seconds at 100 %, then as set again – so you hear which fan hangs on this header."
+  },
+  "fans.pump": {
+    "de": "Pumpe",
+    "en": "Pump"
+  },
+  "fans.pump.help": {
+    "de": "Markiert diesen Anschluss als Pumpe (z. B. die einer Wasserkühlung): gesteuert läuft er nie unter {pct} %, „Prüfen“ lässt ihn aus, und bleibt er stehen, meldet der Monitor das sofort.",
+    "en": "Marks this header as a pump (e.g. of a water cooling): controlled it never runs below {pct} %, “Check” leaves it out, and should it stop the monitor says so at once."
+  },
+  "fans.pump.tag": {
+    "de": "Pumpe",
+    "en": "pump"
+  },
+  "fans.pump.floor": {
+    "de": "Pumpe: läuft nie unter {pct} %, egal was Kurve oder fester Wert sagen.",
+    "en": "Pump: never below {pct} %, whatever the curve or the fixed value say."
+  },
+  "fans.pump.stopped.help": {
+    "de": "Diese Pumpe meldet 0 U/min, eben lief sie noch – prüfe die Wasserkühlung (Stecker, Stromanschluss der Pumpe).",
+    "en": "This pump reports 0 rpm and was running a moment ago – check the water cooling (plug, the pump's power)."
+  },
+  "fans.check": {
+    "de": "Prüfen",
+    "en": "Check"
+  },
+  "fans.check.help": {
+    "de": "5 Sekunden mit 100 %, dann 5 Sekunden mit 40 %, danach wieder wie eingestellt. Die Drehzahl wird in beiden gemessen – so siehst du, ob der Lüfter der Regelung folgt.",
+    "en": "5 seconds at 100 %, then 5 seconds at 40 %, then as set again. The speed is measured in both – so you see whether the fan follows the control."
+  },
+  "fans.check.pump": {
+    "de": "Pumpen werden nicht geprüft – sie sollen nicht langsam laufen.",
+    "en": "Pumps are not checked – they should not run slowly."
+  },
+  "fans.check_all": {
+    "de": "Alle prüfen",
+    "en": "Check all"
+  },
+  "fans.check_all.help": {
+    "de": "Prüft alle {n} Anschlüsse auf einmal (Pumpen nicht): 5 Sekunden 100 %, 5 Sekunden 40 %, dann wieder wie eingestellt. Auch die, an denen nichts dreht – so siehst du, welche frei sind.",
+    "en": "Checks all {n} headers at once (not the pumps): 5 seconds at 100 %, 5 seconds at 40 %, then as set again. Also those where nothing turns – so you see which are free."
+  },
+  "fans.checking": {
+    "de": "Prüfung läuft … (etwa 12 Sekunden)",
+    "en": "Checking … (about 12 seconds)"
+  },
+  "fans.check.running": {
+    "de": "wird geprüft …",
+    "en": "being checked …"
+  },
+  "fans.check.speeds": {
+    "de": "100 %: {high} RPM · 40 %: {low} RPM",
+    "en": "100 %: {high} rpm · 40 %: {low} rpm"
+  },
+  "fans.check.follows": {
+    "de": "folgt der Regelung",
+    "en": "follows the control"
+  },
+  "fans.check.follows.help": {
+    "de": "Bei 40 % deutlich langsamer als bei 100 % – der Anschluss regelt diesen Lüfter.",
+    "en": "Clearly slower at 40 % than at 100 % – the header controls this fan."
+  },
+  "fans.check.fixed": {
+    "de": "folgt nicht",
+    "en": "does not follow"
+  },
+  "fans.check.fixed.help": {
+    "de": "Dreht, aber bei 40 % fast so schnell wie bei 100 %. Oft ein 3-Pin-Lüfter an einem Anschluss, der auf PWM steht: im BIOS den Anschluss auf DC (Spannung) stellen. Oder eine Pumpe, die immer voll läuft.",
+    "en": "Turns, but at 40 % almost as fast as at 100 %. Often a 3-pin fan on a header set to PWM: set the header to DC (voltage) in the BIOS. Or a pump that always runs at full speed."
+  },
+  "fans.check.still": {
+    "de": "dreht nicht",
+    "en": "does not turn"
+  },
+  "fans.check.still.help": {
+    "de": "Auch bei 100 % keine Drehzahl: hier hängt nichts – oder etwas ohne Drehzahlsignal (manche Pumpen, Lüfter an einem Verteiler).",
+    "en": "No speed even at 100 %: nothing hangs here – or something without a speed signal (some pumps, fans on a splitter)."
+  },
+  "fans.check.unknown": {
+    "de": "keine Drehzahl gemessen",
+    "en": "no speed measured"
+  },
+  "fans.check.unknown.help": {
+    "de": "Für diesen Anschluss kam keine Drehzahl – LibreHardwareMonitor kennt keinen Drehzahlsensor dazu.",
+    "en": "No speed came for this header – LibreHardwareMonitor knows no speed sensor for it."
+  },
+  "fans.state.check": {
+    "de": "wird geprüft",
+    "en": "being checked"
   },
   "fans.state.boost": {
     "de": "aufgedreht: 100 %",
@@ -2362,6 +2466,34 @@
   "ov.today": {
     "de": "heute bisher {energy}",
     "en": "today so far {energy}"
+  },
+  "health.outlook": {
+    "de": "Hochrechnung",
+    "en": "Forecast"
+  },
+  "health.outlook.waiting": {
+    "de": "in {days} Tagen – der Monitor merkt sich einmal am Tag, wie viel geschrieben wurde",
+    "en": "in {days} days – once a day the monitor notes how much was written"
+  },
+  "health.outlook.no_wear": {
+    "de": "noch keine Abnutzung messbar (100 % übrig)",
+    "en": "no wear to measure yet (100 % left)"
+  },
+  "health.outlook.idle": {
+    "de": "kaum beschrieben – hält bei dieser Nutzung sehr lange",
+    "en": "hardly written – at this use it lasts a very long time"
+  },
+  "health.outlook.years": {
+    "de": "noch etwa {years} Jahre bei {rate} GB am Tag",
+    "en": "about {years} years left at {rate} GB a day"
+  },
+  "health.outlook.more": {
+    "de": "mehr als {years} Jahre bei {rate} GB am Tag",
+    "en": "more than {years} years at {rate} GB a day"
+  },
+  "health.outlook.help": {
+    "de": "Die Abnutzung bisher je geschriebenem GB (aus der ganzen Lebenszeit des Laufwerks) mal das, was zuletzt am Tag geschrieben wurde (letzte 30 Tage, ab {days} Tagen). Der Monitor merkt sich dafür einmal am Tag zwei Zahlen pro Laufwerk – ein paar Bytes. Eine Schätzung: schreibst du mehr, hält es kürzer.",
+    "en": "The wear so far per GB written (from the drive's whole life) times what was written a day lately (the last 30 days, from {days} days on). For that the monitor notes two numbers per drive once a day – a few bytes. An estimate: write more, and it lasts less."
   },
   "health.live": {
     "de": "Jetzt",

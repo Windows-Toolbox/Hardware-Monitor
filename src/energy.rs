@@ -81,7 +81,7 @@ fn read_hours(v: &Value) -> Hours {
 
 /// A log's file. One that is there but cannot be read (half written, or locked by another program) is never
 /// overwritten: it is put aside as `<name>.broken-<time>.json`, so something is left to rescue.
-struct LogFile {
+pub(crate) struct LogFile {
     path: PathBuf,
     /// Why the file that is there could not be read – it has to be put aside before anything is written.
     unread: Option<String>,
@@ -90,6 +90,11 @@ struct LogFile {
 impl LogFile {
     /// The content – and whether it is of an older version (then it goes at the next save).
     fn read(path: PathBuf) -> (LogFile, Value, bool) {
+        Self::read_as(path, VERSION)
+    }
+
+    /// The same for a log with a version of its own.
+    pub(crate) fn read_as(path: PathBuf, version: u64) -> (LogFile, Value, bool) {
         let mut log = LogFile { path, unread: None };
         let v = match file::read(&log.path) {
             Err(e) if e.kind() == ErrorKind::NotFound => Value::Null,
@@ -102,7 +107,7 @@ impl LogFile {
                 }
             },
         };
-        let old = !v.is_null() && v["version"].as_u64() != Some(VERSION);
+        let old = !v.is_null() && v["version"].as_u64() != Some(version);
         if old {
             kit::app::log(&format!("{} is of an older version – it is discarded", log.path.display()));
         }
@@ -120,7 +125,7 @@ impl LogFile {
     }
 
     /// After a power cut there is the old file or the new one, complete (`kit::file::write`). `false`: not saved.
-    fn write(&mut self, v: &Value) -> bool {
+    pub(crate) fn write(&mut self, v: &Value) -> bool {
         if !self.put_aside() {
             return false;
         }
@@ -132,7 +137,7 @@ impl LogFile {
     }
 
     /// "Delete all saved data": whatever is there goes, read or not.
-    fn delete(&mut self) -> bool {
+    pub(crate) fn delete(&mut self) -> bool {
         let gone = !self.path.exists() || std::fs::remove_file(&self.path).is_ok();
         if gone {
             self.unread = None;

@@ -16,6 +16,7 @@
 mod bridge;
 mod chart;
 mod content;
+mod drive_log;
 mod drive_view;
 mod energy;
 mod fan_view;
@@ -98,6 +99,8 @@ pub struct Settings {
     pub fan_names: BTreeMap<String, String>,
     /// The headers marked as CPU fans there – listed under "CPU".
     pub cpu_fans: Vec<String>,
+    /// The headers marked as pumps there: never below `fans::PUMP_MIN`, not checked, an alarm when they stop.
+    pub pumps: Vec<String>,
     /// The detail window's size and place: "WxH+X+Y" in pixels, or "".
     pub window: String,
 }
@@ -129,6 +132,7 @@ impl Default for Settings {
             fan_control: Map::new(),
             fan_names: BTreeMap::new(),
             cpu_fans: vec![],
+            pumps: vec![],
             window: String::new(),
         }
     }
@@ -254,6 +258,10 @@ struct Monitor {
     fan_info: Vec<(String, fans::State)>,
     /// Fans the window asked to boost ("Boost") – the monitor takes them at its next round.
     fan_boosts: Vec<String>,
+    /// Headers the window asked to check ("Check", "Check all") – likewise.
+    fan_checks: Vec<String>,
+    /// The names of pumps that stopped (0 rpm after turning) – for the page.
+    pumps_stopped: Vec<String>,
     /// "Delete all saved data" while the monitor runs – it holds the logs and deletes them.
     energy_delete_asked: bool,
     /// The detail window's connection, while one is open (`link.rs`).
@@ -280,6 +288,8 @@ impl Monitor {
             bridge: BridgeView::default(),
             fan_info: vec![],
             fan_boosts: vec![],
+            fan_checks: vec![],
+            pumps_stopped: vec![],
             energy_delete_asked: false,
             window: None,
             window_want: link::Want::default(),
@@ -362,10 +372,17 @@ impl Program for Monitor {
         p.section(t!("page.status"), |p| {
             if self.running {
                 p.status(r.line(), r.health());
+                for name in &self.pumps_stopped {
+                    p.status(t!("page.pump.stopped", name = name), Health::Bad);
+                }
                 for (name, state) in &self.fan_info {
                     let text = match (state.software, state.pct, state.note.as_deref()) {
                         (true, _, Some("boost")) => {
                             p.status(t!("page.fan.boost", name = name), Health::Ok);
+                            continue;
+                        }
+                        (true, _, Some("check")) => {
+                            p.status(t!("page.fan.check", name = name), Health::Ok);
                             continue;
                         }
                         (true, Some(pct), Some("hot")) => t!("page.fan.hot", name = name, pct = pct),
@@ -691,6 +708,16 @@ fn window_said(rt: &Runtime<Monitor>, msg: link::ToMonitor) {
         }),
         link::ToMonitor::Boost { id } => {
             rt.with(|p, _| p.fan_boosts.push(id));
+            rt.nudge();
+        }
+        link::ToMonitor::Pump { id, on } => rt.update(|s| {
+            s.pumps.retain(|f| *f != id);
+            if on {
+                s.pumps.push(id);
+            }
+        }),
+        link::ToMonitor::Check { ids } => {
+            rt.with(|p, _| p.fan_checks.extend(ids));
             rt.nudge();
         }
         link::ToMonitor::Geometry { value } => rt.update(|s| s.window = value),

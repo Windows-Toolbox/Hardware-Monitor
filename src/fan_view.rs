@@ -10,6 +10,9 @@
 //! Selecting: a click selects one fan, Ctrl+click adds or removes one, Shift+click a range. With several selected
 //! the editor shows the first one's settings, and every change goes to all of them – each keeps its own curve.
 //! "Boost" runs a header at 100 % for `fans::BOOST` (the monitor ends it by itself) – to hear which fan it is.
+//! "Check" (one header) and "Check all" run headers 5 s at 100 % and 5 s at 40 % and say whether their speed follows;
+//! the results stand below the list. A header marked as "Pump" never runs below `fans::PUMP_MIN` while controlled,
+//! is not checked, and is red when it stops.
 //!
 //! Curve editor: x = temperature 20–100 °C, y = fan speed 0–100 %. Drag a point to move it (it stays between its
 //! neighbors), double-click on an empty spot to add one (at most `fans::MAX_POINTS`), right-click a point to remove
@@ -37,6 +40,8 @@ const MODES: [&str; 3] = ["auto", "curve", "fixed"];
 const SOURCES: [&str; 3] = ["gpu", "cpu", "max"];
 /// How long an edit counts over what the monitor sends – until its answer has the change.
 const EDIT_WAIT: Duration = Duration::from_secs(3);
+/// The curve editor's least height – below it is scrolled to.
+const CURVE_MIN: f32 = 240.0;
 const ROW: f32 = 24.0;
 const SUB_ROW: f32 = 20.0;
 
@@ -105,6 +110,9 @@ pub struct FanView {
     /// Names and CPU marks just changed here, until the monitor's answer has them.
     names: HashMap<String, (String, Instant)>,
     marks: HashMap<String, (bool, Instant)>,
+    pump_marks: HashMap<String, (bool, Instant)>,
+    /// "Check" just clicked, until the monitor says it runs.
+    checks_sent: HashMap<String, Instant>,
 }
 
 /// The plot inside the editor's rect.
@@ -147,6 +155,9 @@ fn hot_limit(state: &State, source: &str) -> i64 {
 fn mode_text(fan: &Fan, cfg: &Config) -> String {
     if fan.note.as_deref() == Some("boost") {
         return t!("fans.state.boost");
+    }
+    if fan.note.as_deref() == Some("check") {
+        return t!("fans.state.check");
     }
     if cfg.mode == "auto" {
         return t!("fans.mode.auto");
@@ -191,6 +202,29 @@ impl FanView {
             }
     }
 
+    fn is_pump(&self, fan: &Fan) -> bool {
+        fan.kind == "case"
+            && match self.pump_marks.get(&fan.id) {
+                Some((on, t)) if t.elapsed() < EDIT_WAIT => *on,
+                _ => fan.pump,
+            }
+    }
+
+    /// A check runs (or was just asked for).
+    fn checking(&self, fan: &Fan) -> bool {
+        fan.note.as_deref() == Some("check") || self.checks_sent.get(&fan.id).is_some_and(|t| t.elapsed() < EDIT_WAIT)
+    }
+
+    fn send_checks(&mut self, fans: &[Fan], out: &mut ViewOut) {
+        let ids: Vec<String> = fans.iter().filter(|f| f.kind == "case" && !self.is_pump(f)).map(|f| f.id.clone()).collect();
+        for id in &ids {
+            self.checks_sent.insert(id.clone(), Instant::now());
+        }
+        if !ids.is_empty() {
+            out.send.push(ToMonitor::Check { ids });
+        }
+    }
+
     /// The edit counts over the monitor's word: being dragged, or changed just now.
     fn editing(&self) -> bool {
         self.drag.is_some() || self.edited.is_some_and(|t| t.elapsed() < EDIT_WAIT)
@@ -215,7 +249,8 @@ impl FanView {
             if speeds.iter().any(|v| *v > 0.0) {
                 self.turned.insert(fan.id.clone());
             }
-            let controlled = fan.software || Config::from_settings(&fan.kind, fan.config.as_ref()).mode != "auto";
+            // A pump never folds away – least of all one that stopped.
+            let controlled = fan.software || self.is_pump(fan) || Config::from_settings(&fan.kind, fan.config.as_ref()).mode != "auto";
             if self.is_cpu(fan) {
                 s.cpu.push(fan.clone());
             } else if !fan.fan_ids.is_empty() && speeds.len() == fan.fan_ids.len() && !self.turned.contains(&fan.id) && !controlled {
@@ -266,7 +301,13 @@ impl FanView {
         self.typing = None;
     }
 
+    /// The whole tab scrolls: with many headers and the checks' results the curve would else be pushed out of the
+    /// window. The curve fills what is left of the window, but never less than `CURVE_MIN` – then it is scrolled to.
     pub fn show(&mut self, ui: &mut egui::Ui, state: &State, ready: bool, out: &mut ViewOut) {
+        egui::ScrollArea::vertical().id_salt("fans").auto_shrink(false).show(ui, |ui| self.body(ui, state, ready, out));
+    }
+
+    fn body(&mut self, ui: &mut egui::Ui, state: &State, ready: bool, out: &mut ViewOut) {
         let fans = &state.fans;
         out.footer = Some(t!("fans.list.help"));
         if fans.is_empty() {
@@ -432,6 +473,66 @@ impl FanView {
                 });
             }
         }
+        if group != Group::Gpu {
+            self.checks(ui, group, sorted, out);
+        }
+    }
+
+    /// "Check all" and what the checks found: per header the speed at 100 % and at 40 % and what that means.
+    fn checks(&mut self, ui: &mut egui::Ui, group: Group, sorted: &Sorted, out: &mut ViewOut) {
+        let mut all: Vec<Fan> = sorted.of(group).to_vec();
+        if group == Group::Board {
+            all.extend(sorted.unused.iter().cloned());
+        }
+        let checkable: Vec<Fan> = all.iter().filter(|f| !self.is_pump(f)).cloned().collect();
+        if checkable.is_empty() {
+            return;
+        }
+        let running = all.iter().any(|f| self.checking(f));
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            let b = ui.add_enabled(!running, egui::Button::new(t!("fans.check_all")));
+            if b.hovered() {
+                out.footer = Some(t!("fans.check_all.help", n = checkable.len()));
+            }
+            if b.clicked() {
+                self.send_checks(&checkable, out);
+            }
+            if running {
+                ui.label(RichText::new(t!("fans.checking")).size(12.0).color(ui::accent(ui)));
+            }
+        });
+        let found: Vec<&Fan> = all.iter().filter(|f| f.check.is_some() || self.checking(f)).collect();
+        if found.is_empty() {
+            return;
+        }
+        ui.add_space(4.0);
+        let muted = ui::muted(ui);
+        let rpm = |v: Option<f64>| v.map_or("–".to_string(), |v| format!("{v:.0}"));
+        egui::Grid::new(("fan_checks", group.key())).num_columns(3).spacing([14.0, 3.0]).show(ui, |ui| {
+            for fan in found {
+                ui.label(RichText::new(self.label(fan)).size(12.5));
+                if self.checking(fan) {
+                    ui.label(RichText::new(t!("fans.check.running")).size(12.0).color(ui::accent(ui)));
+                    ui.label("");
+                    ui.end_row();
+                    continue;
+                }
+                let Some(r) = fan.check else { continue };
+                ui.label(RichText::new(t!("fans.check.speeds", high = rpm(r.high), low = rpm(r.low))).size(12.0).color(muted));
+                let verdict = r.verdict();
+                let color = match verdict {
+                    "follows" => ui::good(ui),
+                    "fixed" => ui::warn(ui),
+                    _ => muted,
+                };
+                let l = ui.label(RichText::new(t!(&format!("fans.check.{verdict}"))).size(12.0).color(color));
+                if l.hovered() {
+                    out.footer = Some(t!(&format!("fans.check.{verdict}.help")));
+                }
+                ui.end_row();
+            }
+        });
     }
 
     /// "Not turning: Fan #1, Fan #5" – a click folds them out or away.
@@ -469,26 +570,31 @@ impl FanView {
         let given = self.given(fan);
         let name = if given.is_empty() { fan.name.clone() } else { given.clone() };
         let at = painter.text(egui::pos2(rect.min.x + 6.0, y), Align2::LEFT_CENTER, name, font.clone(), color);
+        let mut after = at.max.x;
         if !given.is_empty() {
-            painter.text(egui::pos2(at.max.x + 8.0, y), Align2::LEFT_CENTER, &fan.name, FontId::proportional(11.5), ui::muted(ui));
+            after = painter.text(egui::pos2(after + 8.0, y), Align2::LEFT_CENTER, &fan.name, FontId::proportional(11.5), ui::muted(ui)).max.x;
+        }
+        if self.is_pump(fan) {
+            let tag = if fan.stopped { ui::bad(ui) } else { ui::accent(ui) };
+            painter.text(egui::pos2(after + 8.0, y), Align2::LEFT_CENTER, t!("fans.pump.tag"), FontId::proportional(11.5), tag);
         }
         if fan.kind != "gpu" {
             let speed = fan.fan_ids.iter().filter_map(|i| values.get(i)).map(|v| format!("{v:.0}")).collect::<Vec<_>>();
             let speed = if speed.is_empty() { "–".to_string() } else { format!("{} RPM", speed.join(" / ")) };
-            painter.text(egui::pos2(cols.speed, y), Align2::RIGHT_CENTER, speed, font.clone(), color);
+            painter.text(egui::pos2(cols.speed, y), Align2::RIGHT_CENTER, speed, font.clone(), if fan.stopped { ui::bad(ui) } else { color });
         }
         painter.text(egui::pos2(cols.control, y), Align2::RIGHT_CENTER, control, font.clone(), color);
-        let warn = fan.note.as_deref().is_some_and(|n| n != "boost") && cfg.mode != "auto";
+        let warn = fan.note.as_deref().is_some_and(|n| n != "boost" && n != "check") && cfg.mode != "auto";
         let mode_color = if warn {
             ui::warn(ui)
-        } else if fan.note.as_deref() == Some("boost") {
+        } else if matches!(fan.note.as_deref(), Some("boost" | "check")) {
             ui::accent(ui)
         } else {
             ui::muted(ui)
         };
         painter.text(egui::pos2(cols.mode, y), Align2::LEFT_CENTER, mode_text(fan, &cfg), FontId::proportional(12.0), mode_color);
         if resp.hovered() {
-            out.footer = Some(t!("fans.list.help"));
+            out.footer = Some(if fan.stopped { t!("fans.pump.stopped.help") } else { t!("fans.list.help") });
         }
         if resp.clicked() {
             let m = ui.input(|i| i.modifiers);
@@ -622,13 +728,29 @@ impl FanView {
                 self.selected.insert(to, vec![fan.id.clone()]);
                 self.anchor = Some(fan.id.clone());
             }
-            let boosting = fan.note.as_deref() == Some("boost");
-            let b = ui.add_enabled(!boosting, egui::Button::new(t!("fans.boost")));
+            let mut pump = self.is_pump(fan);
+            let p = ui.checkbox(&mut pump, t!("fans.pump"));
+            if p.hovered() {
+                out.footer = Some(t!("fans.pump.help", pct = format!("{:.0}", fans::PUMP_MIN)));
+            }
+            if p.changed() {
+                out.send.push(ToMonitor::Pump { id: fan.id.clone(), on: pump });
+                self.pump_marks.insert(fan.id.clone(), (pump, Instant::now()));
+            }
+            let busy = matches!(fan.note.as_deref(), Some("boost" | "check")) || self.checking(fan);
+            let b = ui.add_enabled(!busy, egui::Button::new(t!("fans.boost")));
             if b.hovered() {
                 out.footer = Some(t!("fans.boost.help", seconds = fans::BOOST.as_secs()));
             }
             if b.clicked() {
                 out.send.push(ToMonitor::Boost { id: fan.id.clone() });
+            }
+            let c = ui.add_enabled(!busy && !pump, egui::Button::new(t!("fans.check")));
+            if c.hovered() {
+                out.footer = Some(if pump { t!("fans.check.pump") } else { t!("fans.check.help") });
+            }
+            if c.clicked() {
+                self.send_checks(std::slice::from_ref(fan), out);
             }
         });
         ui.add_space(4.0);
@@ -696,7 +818,10 @@ impl FanView {
             }
             _ => {}
         }
-        if fan.minimum > 0.0 && cfg.mode != "auto" {
+        if self.is_pump(fan) && cfg.mode != "auto" {
+            ui.add_space(4.0);
+            ui.add(egui::Label::new(RichText::new(t!("fans.pump.floor", pct = format!("{:.0}", fans::PUMP_MIN.max(fan.minimum)))).size(12.0).color(ui::muted(ui))).wrap());
+        } else if fan.minimum > 0.0 && cfg.mode != "auto" {
             ui.add_space(4.0);
             let id = if fan.kind == "gpu" { "fans.minimum.gpu" } else { "fans.minimum" };
             ui.add(egui::Label::new(RichText::new(t!(id, pct = format!("{:.0}", fan.minimum))).size(12.0).color(ui::muted(ui))).wrap());
@@ -714,7 +839,8 @@ impl FanView {
         let mut send = false;
         // Below the chart: the live line and "Default curve".
         let below = 30.0;
-        let size = egui::vec2(ui.available_width(), (ui.available_height() - below - if fan.minimum > 0.0 { 40.0 } else { 0.0 }).max(180.0));
+        let note = if fan.minimum > 0.0 || self.is_pump(fan) { 40.0 } else { 0.0 };
+        let size = egui::vec2(ui.available_width(), (ui.available_height() - below - note).max(CURVE_MIN));
         let (rect, resp) = ui.allocate_exact_size(size, Sense::click_and_drag());
         let painter = ui.painter_at(rect);
         painter.rect_filled(rect, 6.0, ui.visuals().extreme_bg_color);

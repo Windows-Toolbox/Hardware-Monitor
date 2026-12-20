@@ -32,6 +32,8 @@ use crate::{Monitor, Phase, Report, Settings};
 
 /// Between two drive health readings while that tab or the overview is shown.
 const HEALTH_EVERY: Duration = Duration::from_secs(10);
+/// Once a day the drives' wear goes into their log (`drive_log`); a reading that failed is tried again after this.
+const DRIVE_LOG_RETRY: Duration = Duration::from_secs(600);
 /// The whole graphics card through LHM while nothing shows it – NVML gives its main values every round.
 const GPU_EVERY: Duration = Duration::from_secs(30);
 /// The drives through LHM (temperatures, rates) while nothing shows them – their temperatures change slowly.
@@ -279,7 +281,10 @@ pub fn run(rt: &Runtime<Monitor>) {
         }
     }
     kit::process::efficiency_mode(false);
-    rt.with(|p, _| p.fan_info.clear());
+    rt.with(|p, _| {
+        p.fan_info.clear();
+        p.pumps_stopped.clear();
+    });
     // A detail window would show old values: it closes with the monitor.
     if let Some(window) = rt.with(|p, _| p.window.take()) {
         window.close();
@@ -299,8 +304,12 @@ fn session(rt: &Runtime<Monitor>, b: &Bridge, history: &mut History) -> Result<(
     let mut energy = EnergyLog::load(app::data_dir().join(ENERGY_FILE));
     let mut plug_log = PlugLog::load(app::data_dir().join(PLUG_FILE));
     let mut minutes = MinuteLog::load(app::data_dir().join(MINUTES_FILE));
+    let mut drive_log = crate::drive_log::DriveLog::load(app::data_dir().join(crate::drive_log::FILE));
+    // (day, when) of the last time the drives were read for their log.
+    let mut drive_log_tried: Option<(String, Instant)> = None;
     let mut plug: Option<PlugReader> = None;
     let mut controller = Controller::default();
+    let mut pump_watch = fans::PumpWatch::default();
     let (mut later, mut complete, mut battery) = (false, false, false);
     let mut present: Option<Vec<String>> = None;
     let mut drives: Option<Value> = None;
@@ -320,6 +329,10 @@ fn session(rt: &Runtime<Monitor>, b: &Bridge, history: &mut History) -> Result<(
         crate::do_orders(rt, Some((b, &opened)));
         for id in rt.with(|p, _| std::mem::take(&mut p.fan_boosts)) {
             controller.boost(&id, Instant::now());
+        }
+        controller.pumps = rt.with(|_, s| s.pumps.iter().cloned().collect());
+        for id in rt.with(|p, _| std::mem::take(&mut p.fan_checks)) {
+            controller.check(&id);
         }
         for ids in rt.with(|p, _| std::mem::take(&mut p.resets)) {
             history.reset(&ids, seconds(SystemTime::now()));
@@ -435,10 +448,24 @@ fn session(rt: &Runtime<Monitor>, b: &Bridge, history: &mut History) -> Result<(
             minutes.pause();
         }
 
+        // The fans' speeds: for the checks under way and to notice a pump that stops.
+        let speeds: HashMap<String, f64> = reading.hardware.iter().filter(|h| h.device == "motherboard").flat_map(|h| &h.sensors).filter(|s| s.kind == "Fan").map(|s| (s.id.clone(), s.value)).collect();
+        controller.measure(&speeds, now);
         if controller.wanted(fan_config) {
             let hot = (s.cpu_hot_temp as f64, s.gpu_hot_temp as f64);
             controller.apply(&mut Through(b), fan_config, (cpu, gpu), hot, now);
         }
+        let fan_name = |id: &str| s.fan_names.get(id).cloned().or_else(|| controller.items.iter().find(|i| i.id == id).map(|i| i.name.clone())).unwrap_or_default();
+        let (stopped, new) = pump_watch.watch(&controller.items, &controller.pumps, &speeds);
+        for id in new {
+            let name = fan_name(&id);
+            app::log(&format!("the pump {name} stopped (0 rpm)"));
+            // Its own thread: the message waits for a click, the fans and temperatures go on.
+            let (title, text) = (t!("pump.stopped.title"), t!("pump.stopped.text", name = name));
+            std::thread::spawn(move || app::message_box(&title, &text, true));
+        }
+        let stopped_names: Vec<String> = stopped.iter().map(|id| fan_name(id)).collect();
+        rt.with(|p, _| p.pumps_stopped = stopped_names);
 
         let cpu_gpu = reading.cpu_power().unwrap_or(0.0) + gpu_power.unwrap_or(0.0);
         let summary = summary(&s, estimate, cpu_gpu, plug_view.watts, &energy, &plug_log);
@@ -495,6 +522,9 @@ fn session(rt: &Runtime<Monitor>, b: &Bridge, history: &mut History) -> Result<(
                         note: state.note,
                         label: s.fan_names.get(&i.id).cloned().unwrap_or_default(),
                         cpu: i.kind == "case" && s.cpu_fans.contains(&i.id),
+                        pump: i.kind == "case" && controller.pumps.contains(&i.id),
+                        stopped: stopped.contains(&i.id),
+                        check: controller.results.get(&i.id).copied(),
                         config: fan_config.get(&i.id).cloned(),
                     }
                 })
@@ -521,6 +551,7 @@ fn session(rt: &Runtime<Monitor>, b: &Bridge, history: &mut History) -> Result<(
                 plug_minutes: power_view.then(|| minutes.plug.clone()),
                 fans,
                 drives: matches!(want.view.as_str(), "health" | "overview" | "hardware_data").then(|| drives.clone()).flatten(),
+                drive_days: (want.view == "health").then(|| drive_log.drives.clone()),
                 started: history.started,
                 history: wanted.iter().filter_map(|id| history.series(id, unix)).collect(),
                 own: own_values(history, estimate, plug_watts),
@@ -529,7 +560,24 @@ fn session(rt: &Runtime<Monitor>, b: &Bridge, history: &mut History) -> Result<(
             let _ = window.send(&ToWindow::State(Box::new(state)));
         }
 
-        // A "Delete all saved data" from the page while running: both logs.
+        // The drives' wear, once a day – after the start's own work, and only if today's entry is missing.
+        let today = energy::today();
+        if complete && drive_log_tried.as_ref().is_none_or(|(day, t)| if day.is_empty() { t.elapsed() >= DRIVE_LOG_RETRY } else { *day != today }) {
+            let fresh = drives.as_ref().filter(|_| drives_read.is_some_and(|t| t.elapsed() < HEALTH_EVERY)).cloned();
+            let answer = fresh.or_else(|| b.ask(json!({"cmd": "drives"})).ok());
+            let read = answer.as_ref().map(crate::drive_view::parse).unwrap_or_default();
+            if !read.is_empty() {
+                if drive_log.add(&read, &today) {
+                    drive_log.save();
+                }
+                // Read: done for today. Nothing read: tried again in DRIVE_LOG_RETRY.
+                drive_log_tried = Some((if drive_log.has(&read, &today) { today.clone() } else { String::new() }, Instant::now()));
+            } else {
+                drive_log_tried = Some((String::new(), Instant::now()));
+            }
+        }
+
+        // A "Delete all saved data" from the page while running: the power logs.
         if rt.with(|p, _| std::mem::take(&mut p.energy_delete_asked)) {
             let ok = energy.delete_all() & plug_log.delete_all() & minutes.delete_all();
             app::log(if ok { "the power logs were deleted" } else { "the power logs could not be deleted" });

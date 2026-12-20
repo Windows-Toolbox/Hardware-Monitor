@@ -105,7 +105,8 @@ into a signed zip and publishes it as a GitHub release (the version from `Cargo.
 | `src/sensors.rs`, `src/nvml.rs` | what the bridge reads and what is chosen from it; the Nvidia values straight from the driver |
 | `src/probe.rs` | PCIe link, SATA speed, network connection – from Windows, without admin rights |
 | `src/panels.rs` | the boxes above the tabs GPU (clock limit, power limit, PCIe), RAM (speed, XMP) and Motherboard (the voltages' colours) |
-| `src/fans.rs`, `src/energy.rs`, `src/plug.rs` | fan curves, the power estimate and logs, the smart plug (Modbus TCP, mDNS) |
+| `src/fans.rs`, `src/energy.rs`, `src/plug.rs` | fan curves, "Check", pumps, the power estimate and logs, the smart plug (Modbus TCP, mDNS) |
+| `src/drive_log.rs` | the drives' wear, one entry a day (`data\hardware_monitor_drives.json`), and the forecast of their life from it |
 | `src/window.rs`, `src/link.rs` | the detail window and what goes between it and the monitor |
 | `src/history.rs`, `src/chart.rs` | each value's minimum, maximum and last hour (in the monitor's memory), and its chart in the window |
 | `src/content.rs`, `detail_window.json` | which tab shows which values |
@@ -158,6 +159,14 @@ into a signed zip and publishes it as a GitHub release (the version from `Cargo.
   +12 V/+5 V on the MS-7D54; in "Hardware data" the additions in the overview and its copy (video memory and PCIe
   link, BIOS version and date, the memory in total and its speed, the drives' link, the network's connection) and
   as fields of their own (BIOS age with a hint from 12 months, the drives' health from the monitor)
+- ◐ Tabs as in the board, part 3 (2026-12-20, covered by tests, not tried on real fans yet): in the tab "Fans" a
+  header can be marked as **Pump** (`pumps` in `settings.json`): controlled it never runs below 60 %, "Check" leaves
+  it out, and when a pump that turned reads 0 rpm three times in a row the page says so in red, the tab shows it red
+  and a message comes once. **Check** (one header) and **Check all** run headers 5 s at 100 % and 5 s at 40 %,
+  measure the speed in both and say "follows the control", "does not follow" (a 3-pin fan on PWM – DC in the BIOS)
+  or "does not turn"; then the header is as set again. In the tab "Drives" a **forecast** of an SSD's life: the
+  monitor notes once a day per drive what was written and the life left; from 3 days on it says "about 5 years at
+  20 GB a day" (wear per GB written so far × GB a day lately)
 - ◐ A fresh PC from the release zip alone
 
 ## Later

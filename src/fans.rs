@@ -14,8 +14,13 @@
 //!   - Hysteresis: a fan only slows down again once the temperature has dropped HYSTERESIS °C below the value at
 //!     which it was last sped up – otherwise it would hum up and down with every degree. Only on a curve, and only
 //!     while its settings stay the same: a value the user sets (fixed, or a changed curve) counts at once.
+//!   - A header marked as pump never runs below PUMP_MIN while the monitor drives it, is left out of "Check", and
+//!     `PumpWatch` notices when it stops.
+//!
+//! "Check": a header 5 s at 100 %, then 5 s at 40 %, its speed measured in both – does it follow the control? A
+//! 3-pin fan on a header set to PWM, for one, keeps its speed (the BIOS can switch such a header to DC).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value};
@@ -28,6 +33,15 @@ const REAPPLY: Duration = Duration::from_secs(30);
 pub const MAX_POINTS: usize = 8;
 /// "Boost": a fan at 100 % this long – to hear which one it is.
 pub const BOOST: Duration = Duration::from_secs(5);
+/// A pump: never slower than this while the monitor drives it (pumps should not run slowly).
+pub const PUMP_MIN: f64 = 60.0;
+/// "Check": each of its two steps (100 %, then CHECK_LOW) lasts this long.
+pub const CHECK_STEP: Duration = Duration::from_secs(5);
+pub const CHECK_LOW: f64 = 40.0;
+/// From this long into a step on, the speed counts – a fan needs a moment to get there.
+const CHECK_SETTLE: Duration = Duration::from_secs(3);
+/// A pump counts as stopped after this many readings in a row at 0 rpm (one can be a glitch).
+const STILL_READINGS: u32 = 3;
 
 /// A fan (or all fans of a graphics card) that can be controlled.
 #[derive(Debug, Clone, PartialEq)]
@@ -118,7 +132,7 @@ pub struct State {
     /// The temperature at which `pct` was chosen – the reference of the hysteresis.
     temp: Option<f64>,
     time: Option<Instant>,
-    /// "hot", "no_temperature", "error", "boost".
+    /// "hot", "no_temperature", "error", "boost", "check".
     pub note: Option<String>,
     /// The settings `pct` was chosen with – changed ones are no case for the hysteresis.
     config: Option<Config>,
@@ -133,18 +147,53 @@ pub trait Fans {
 /// Thresholds of the traffic light: (cpu_hot_temp, gpu_hot_temp).
 pub type Hot = (f64, f64);
 
+/// What a check measured: the speed at 100 % and at CHECK_LOW (rpm; `None` = no speed sensor gave one).
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Copy, PartialEq)]
+pub struct CheckResult {
+    pub high: Option<f64>,
+    pub low: Option<f64>,
+}
+
+impl CheckResult {
+    /// "follows" (slower at 40 %), "fixed" (turns, but the same either way), "still" (does not turn) or "unknown".
+    pub fn verdict(&self) -> &'static str {
+        match (self.high, self.low) {
+            (Some(h), Some(l)) if h < 100.0 && l < 100.0 => "still",
+            (Some(h), Some(l)) if l <= h * 0.85 => "follows",
+            (Some(_), Some(_)) => "fixed",
+            _ => "unknown",
+        }
+    }
+}
+
+/// A check under way.
+#[derive(Debug, Clone, Default)]
+struct Check {
+    /// 0 = 100 %, 1 = CHECK_LOW.
+    step: u8,
+    /// Since when the step's speed is set (`None` = not yet).
+    since: Option<Instant>,
+    high: Option<f64>,
+    low: Option<f64>,
+}
+
 #[derive(Default)]
 pub struct Controller {
     pub items: Vec<FanItem>,
     pub state: HashMap<String, State>,
     /// Boosted fans: until when.
     boosts: HashMap<String, Instant>,
+    /// Headers marked as pumps (from the settings, each round).
+    pub pumps: HashSet<String>,
+    checks: HashMap<String, Check>,
+    /// The last check of each header.
+    pub results: HashMap<String, CheckResult>,
 }
 
 impl Controller {
     /// Whether any fan should be controlled (or still is) – then the monitor adjusts every INTERVAL.
     pub fn wanted(&self, config: &Map<String, Value>) -> bool {
-        !self.boosts.is_empty() || self.state.values().any(|s| s.software) || self.items.iter().any(|i| Config::from_settings(&i.kind, config.get(&i.id)).mode != "auto")
+        !self.boosts.is_empty() || !self.checks.is_empty() || self.state.values().any(|s| s.software) || self.items.iter().any(|i| Config::from_settings(&i.kind, config.get(&i.id)).mode != "auto")
     }
 
     /// "Boost": the fan at 100 % until `now + BOOST`, then as set again – Auto hands it back.
@@ -154,15 +203,95 @@ impl Controller {
         }
     }
 
+    /// "Check": a motherboard header 100 %, then CHECK_LOW, each for CHECK_STEP – not a pump, not the graphics card.
+    pub fn check(&mut self, id: &str) {
+        if self.items.iter().any(|i| i.id == id && i.kind == "case") && !self.pumps.contains(id) {
+            self.boosts.remove(id);
+            self.results.remove(id);
+            self.checks.insert(id.to_string(), Check::default());
+        }
+    }
+
+    /// Whether a check of this header is under way.
+    #[cfg(test)]
+    pub fn checking(&self, id: &str) -> bool {
+        self.checks.contains_key(id)
+    }
+
+    /// The speeds of this reading (sensor id → rpm) for the checks under way: what a header does once its step has
+    /// had CHECK_SETTLE to get there. The reading reflects the speed set the round before.
+    pub fn measure(&mut self, speeds: &HashMap<String, f64>, now: Instant) {
+        for (id, check) in self.checks.iter_mut() {
+            if check.since.is_none_or(|s| now.duration_since(s) < CHECK_SETTLE) {
+                continue;
+            }
+            let Some(item) = self.items.iter().find(|i| &i.id == id) else { continue };
+            let Some(rpm) = item.fan_ids.iter().filter_map(|f| speeds.get(f).copied()).reduce(f64::max) else { continue };
+            if check.step == 0 {
+                check.high = Some(rpm);
+            } else {
+                check.low = Some(rpm);
+            }
+        }
+    }
+
+    /// The lowest a header may get: what the hardware allows, for a pump at least PUMP_MIN.
+    fn floor(&self, item: &FanItem) -> f64 {
+        if self.pumps.contains(&item.id) { item.minimum.max(PUMP_MIN) } else { item.minimum }
+    }
+
+    /// One round of a check: sets its step, goes on to the next, ends it. True while it runs.
+    fn run_check(&mut self, fans: &mut dyn Fans, item: &FanItem, now: Instant) -> bool {
+        let Some(check) = self.checks.get_mut(&item.id) else { return false };
+        let state = self.state.entry(item.id.clone()).or_default();
+        if check.since.is_some_and(|s| now.duration_since(s) >= CHECK_STEP) {
+            if check.step == 0 {
+                check.step = 1;
+                check.since = None;
+            } else {
+                let result = CheckResult { high: check.high, low: check.low };
+                kit::app::log(&format!("fan check: {} – {:?} rpm at 100 %, {:?} rpm at {CHECK_LOW} %: {}", item.name, result.high, result.low, result.verdict()));
+                self.results.insert(item.id.clone(), result);
+                self.checks.remove(&item.id);
+                // Over: as set again – from scratch, like after a boost.
+                state.pct = None;
+                state.temp = None;
+                state.note = None;
+                return false;
+            }
+        }
+        if check.since.is_none() {
+            let pct = if check.step == 0 { 100.0 } else { CHECK_LOW }.clamp(item.minimum, item.maximum.max(item.minimum));
+            match fans.set(&item.control_ids, pct) {
+                Ok(()) => {
+                    check.since = Some(now);
+                    *state = State { software: true, pct: Some(pct), temp: None, time: Some(now), note: Some("check".into()), config: None };
+                }
+                Err(e) => {
+                    kit::app::log(&format!("fan {} could not be checked: {e}", item.name));
+                    self.checks.remove(&item.id);
+                    release(fans, item, state);
+                    state.note = Some("error".into());
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
     /// Adjusts all fans. `temps`: (cpu, gpu) – `None` = unknown.
     pub fn apply(&mut self, fans: &mut dyn Fans, config: &Map<String, Value>, temps: (Option<f64>, Option<f64>), hot: Hot, now: Instant) {
         for item in self.items.clone() {
+            if self.run_check(fans, &item, now) {
+                continue;
+            }
+            let floor = self.floor(&item);
             let c = Config::from_settings(&item.kind, config.get(&item.id));
             let state = self.state.entry(item.id.clone()).or_default();
             let boosted = self.boosts.get(&item.id).is_some_and(|until| now < *until);
             if boosted {
                 if !state.software || state.note.as_deref() != Some("boost") {
-                    let pct = 100f64.clamp(item.minimum, item.maximum.max(item.minimum));
+                    let pct = 100f64.clamp(floor, item.maximum.max(floor));
                     match fans.set(&item.control_ids, pct) {
                         Ok(()) => {
                             kit::app::log(&format!("fan control: {} boosted ({pct} %)", item.name));
@@ -206,7 +335,7 @@ impl Controller {
                 state.note = None;
                 if c.mode == "curve" { curve_value(&c.curve, temp) } else { c.fixed as f64 }
             };
-            let mut target = target.clamp(item.minimum, item.maximum.max(item.minimum)).round();
+            let mut target = target.clamp(floor, item.maximum.max(floor)).round();
             let last = state.pct;
             let settled = c.mode == "curve" && state.config.as_ref() == Some(&c);
             if settled
@@ -244,6 +373,44 @@ impl Controller {
                 release(fans, &item, state);
             }
         }
+    }
+}
+
+/// Notices a pump that stops: one that was seen turning and then reads 0 rpm STILL_READINGS times in a row. A header
+/// that never turned (nothing to measure there) is no alarm.
+#[derive(Default)]
+pub struct PumpWatch {
+    turned: HashSet<String>,
+    still: HashMap<String, u32>,
+    warned: HashSet<String>,
+}
+
+impl PumpWatch {
+    /// One reading: the pumps and the speeds (sensor id → rpm). Returns the pumps stopped now and those that stopped
+    /// just with this reading (to be told once).
+    pub fn watch(&mut self, items: &[FanItem], pumps: &HashSet<String>, speeds: &HashMap<String, f64>) -> (Vec<String>, Vec<String>) {
+        let (mut stopped, mut new) = (vec![], vec![]);
+        for item in items.iter().filter(|i| pumps.contains(&i.id)) {
+            let Some(rpm) = item.fan_ids.iter().filter_map(|f| speeds.get(f).copied()).reduce(f64::max) else { continue };
+            if rpm > 0.0 {
+                self.turned.insert(item.id.clone());
+                self.still.remove(&item.id);
+                self.warned.remove(&item.id);
+                continue;
+            }
+            if !self.turned.contains(&item.id) {
+                continue;
+            }
+            let n = self.still.entry(item.id.clone()).or_default();
+            *n += 1;
+            if *n >= STILL_READINGS {
+                stopped.push(item.id.clone());
+                if self.warned.insert(item.id.clone()) {
+                    new.push(item.id.clone());
+                }
+            }
+        }
+        (stopped, new)
     }
 }
 
@@ -393,6 +560,78 @@ mod tests {
         assert_eq!(fake.set.last().unwrap().1, 100.0);
         c.apply(&mut fake, &curve, (None, Some(60.0)), hot, t0 + BOOST + INTERVAL);
         assert_eq!((fake.set.last().unwrap().1, c.state["/gpu-nvidia/0"].note.as_deref()), (50.0, None));
+    }
+
+    fn header(n: u32) -> FanItem {
+        FanItem { id: format!("/lpc/c/{n}"), kind: "case".into(), name: format!("Fan #{n}"), control_ids: vec![format!("/lpc/c/{n}")], fan_ids: vec![format!("/lpc/f/{n}")], minimum: 0.0, maximum: 100.0 }
+    }
+
+    #[test]
+    fn a_check_measures_at_100_and_40_percent_and_hands_back() {
+        let mut c = Controller { items: vec![header(2), header(3), gpu()], ..Default::default() };
+        let mut fake = Fake::default();
+        let auto = Map::new();
+        let t0 = Instant::now();
+        c.check("/lpc/c/2");
+        c.check("/gpu-nvidia/0");
+        assert!(c.wanted(&auto) && c.checking("/lpc/c/2") && !c.checking("/gpu-nvidia/0"), "only motherboard headers");
+        // The rounds every 2 s; Fan #2 follows the control: 2600 rpm at 100 %, 1200 at 40 %.
+        let speeds = |rpm: f64| HashMap::from([("/lpc/f/2".to_string(), rpm)]);
+        let mut t = t0;
+        let mut round = |c: &mut Controller, fake: &mut Fake, rpm: f64| {
+            c.measure(&speeds(rpm), t);
+            c.apply(fake, &auto, (Some(50.0), None), (90.0, 83.0), t);
+            t += INTERVAL;
+        };
+        round(&mut c, &mut fake, 900.0);
+        assert_eq!((fake.set.last().unwrap().1, c.state["/lpc/c/2"].note.as_deref()), (100.0, Some("check")));
+        round(&mut c, &mut fake, 1500.0); // 2 s: still getting there – not counted
+        round(&mut c, &mut fake, 2600.0);
+        round(&mut c, &mut fake, 2600.0); // 6 s: on to 40 %
+        assert_eq!(fake.set.last().unwrap().1, 40.0);
+        round(&mut c, &mut fake, 1800.0);
+        round(&mut c, &mut fake, 1250.0);
+        round(&mut c, &mut fake, 1200.0); // 6 s at 40 %: done, handed back (auto)
+        assert!(!c.checking("/lpc/c/2"));
+        assert_eq!(c.results["/lpc/c/2"], CheckResult { high: Some(2600.0), low: Some(1200.0) });
+        assert_eq!(c.results["/lpc/c/2"].verdict(), "follows");
+        assert_eq!(fake.released.last().unwrap(), &vec!["/lpc/c/2".to_string()]);
+        assert!(!c.wanted(&auto));
+        // The verdicts.
+        let r = |high: f64, low: f64| CheckResult { high: Some(high), low: Some(low) }.verdict();
+        assert_eq!((r(1100.0, 1090.0), r(0.0, 0.0), r(2600.0, 1200.0)), ("fixed", "still", "follows"));
+        assert_eq!(CheckResult { high: None, low: None }.verdict(), "unknown");
+    }
+
+    #[test]
+    fn a_pump_never_below_60_percent_and_never_checked() {
+        let mut c = Controller { items: vec![header(1)], ..Default::default() };
+        c.pumps.insert("/lpc/c/1".into());
+        let mut fake = Fake::default();
+        let mut cfg = Map::new();
+        cfg.insert("/lpc/c/1".into(), json!({"mode": "fixed", "fixed": 20}));
+        c.apply(&mut fake, &cfg, (Some(50.0), None), (90.0, 83.0), Instant::now());
+        assert_eq!(fake.set.last().unwrap().1, PUMP_MIN);
+        c.check("/lpc/c/1");
+        assert!(!c.checking("/lpc/c/1"));
+    }
+
+    #[test]
+    fn a_pump_that_stops_is_told_once() {
+        let items = vec![header(1), header(2)];
+        let pumps = HashSet::from(["/lpc/c/1".to_string(), "/lpc/c/2".to_string()]);
+        let mut w = PumpWatch::default();
+        let speeds = |a: f64, b: f64| HashMap::from([("/lpc/f/1".to_string(), a), ("/lpc/f/2".to_string(), b)]);
+        // Pump 2 never turns (nothing to measure there): no alarm. Pump 1 turns, then stops.
+        assert_eq!(w.watch(&items, &pumps, &speeds(3000.0, 0.0)), (vec![], vec![]));
+        assert_eq!(w.watch(&items, &pumps, &speeds(0.0, 0.0)), (vec![], vec![]), "one reading can be a glitch");
+        assert_eq!(w.watch(&items, &pumps, &speeds(0.0, 0.0)), (vec![], vec![]));
+        let one = vec!["/lpc/c/1".to_string()];
+        assert_eq!(w.watch(&items, &pumps, &speeds(0.0, 0.0)), (one.clone(), one.clone()), "the third: stopped – tell it");
+        assert_eq!(w.watch(&items, &pumps, &speeds(0.0, 0.0)), (one.clone(), vec![]), "told once only");
+        // Turning again: fine, and told again should it stop once more.
+        assert_eq!(w.watch(&items, &pumps, &speeds(2900.0, 0.0)), (vec![], vec![]));
+        assert!(w.warned.is_empty());
     }
 
     #[test]
