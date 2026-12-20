@@ -1,10 +1,13 @@
-//! The tab "Drive health" of the detail window (as in the Python version) – like CrystalDiskInfo: every drive
-//! with its health status (Good / Caution / Bad), temperature, remaining life and power-on hours; for the selected
-//! one the key data and the full SMART table with a coloured dot per attribute.
+//! The tab "Drives" of the detail window (until 2026-12-20 "Drive health", the list of values was a tab of its own) –
+//! like CrystalDiskInfo: every drive with its health status (Good / Caution / Bad), temperature, remaining life and
+//! power-on hours; for the selected one the key data, what it does right now (temperature with its minimum and
+//! maximum, reading and writing, how full it is) and, folded away, the full SMART table with a coloured dot per
+//! attribute.
 //!
-//! The bridge reads the values (DiskInfoToolkit, the library LHM uses) every 10 s while this tab is shown and hands
-//! over only raw facts; the rules of CrystalDiskInfo for "good", "caution" and "bad" are here. A status is never shown
-//! by colour alone – the word is always there too. In privacy mode the serial number is hidden, also when copying.
+//! The bridge reads the health (DiskInfoToolkit, the library LHM uses) every 10 s while this tab is shown and hands
+//! over only raw facts; the rules of CrystalDiskInfo for "good", "caution" and "bad" are here. The values of right now
+//! come from LHM each round. A status is never shown by colour alone – the word is always there too. In privacy mode
+//! the serial number is hidden, also when copying.
 
 use eframe::egui::{self, Align2, Color32, FontId, RichText, Sense};
 use kit::t;
@@ -13,8 +16,9 @@ use serde_json::Value;
 
 use crate::energy::num;
 use crate::hardware_data;
-use crate::link::State;
-use crate::window::ViewOut;
+use crate::link::{State, ToMonitor};
+use crate::sensors::{Hardware, Sensor};
+use crate::window::{ViewOut, extremes_bar, fmt_value};
 
 /// Reallocated / pending / uncorrectable sectors: raw > 0 = caution on a hard disk (like CrystalDiskInfo).
 const CAUTION_IDS: [u64; 3] = [0x05, 0xC5, 0xC6];
@@ -186,7 +190,7 @@ fn interface(d: &Drive) -> String {
     format!("{bus} · {}", if d.ssd { "SSD".to_string() } else { t!("health.hdd") })
 }
 
-fn status_color(ui: &egui::Ui, status: &str) -> Color32 {
+pub fn status_color(ui: &egui::Ui, status: &str) -> Color32 {
     match status {
         "good" => ui::good(ui),
         "caution" => ui::warn(ui),
@@ -195,7 +199,7 @@ fn status_color(ui: &egui::Ui, status: &str) -> Color32 {
     }
 }
 
-fn status_word(status: &str) -> String {
+pub fn status_word(status: &str) -> String {
     let s = if ["good", "caution", "bad"].contains(&status) { status } else { "unknown" };
     t!(&format!("health.status.{s}"))
 }
@@ -203,6 +207,30 @@ fn status_word(status: &str) -> String {
 #[derive(Default)]
 pub struct DriveView {
     selected: Option<i64>,
+    /// The SMART table is unfolded.
+    smart_open: bool,
+}
+
+/// LHM's device of a drive: its id ends with the drive's number ("/nvme/2" is drive 2) – or, failing that, the same
+/// model name.
+fn lhm_device<'a>(d: &Drive, hardware: &'a [Hardware]) -> Option<&'a Hardware> {
+    let drives: Vec<&Hardware> = hardware.iter().filter(|h| h.device == "drive" && h.parent.is_none()).collect();
+    let norm = |s: &str| s.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect::<String>();
+    let same_model = |h: &&&Hardware| !d.model.is_empty() && norm(&h.name) == norm(&d.model);
+    drives
+        .iter()
+        .find(|h| h.id.rsplit('/').next().and_then(|n| n.parse::<i64>().ok()) == Some(d.number) && same_model(h))
+        .or_else(|| drives.iter().find(same_model))
+        .copied()
+}
+
+/// "42 °C  ·  Min 36 °C · Max 52 °C".
+fn with_extremes(s: &Sensor) -> String {
+    let now = fmt_value(&s.kind, s.value);
+    match (s.min, s.max) {
+        (Some(lo), Some(hi)) => format!("{now}   {}", t!("chart.min_max", min = fmt_value(&s.kind, lo), max = fmt_value(&s.kind, hi))),
+        _ => now,
+    }
 }
 
 impl DriveView {
@@ -218,6 +246,14 @@ impl DriveView {
         };
         if !self.selected.is_some_and(|n| drives.iter().any(|d| d.number == n)) {
             self.selected = Some(drives[0].number);
+        }
+        // Since when the temperatures' minimum and maximum count; "Reset" for the drives' values.
+        let lhm: Vec<&Hardware> = state.hardware.iter().flatten().filter(|h| h.device == "drive").collect();
+        let temps: Vec<&Sensor> = lhm.iter().flat_map(|h| &h.sensors).filter(|s| s.kind == "Temperature" && ["Composite Temperature", "Temperature"].contains(&s.name.as_str())).collect();
+        if !temps.is_empty() {
+            let ids = lhm.iter().flat_map(|h| &h.sensors).map(|s| s.id.clone()).collect();
+            extremes_bar(ui, &temps, state.started, ToMonitor::Reset { ids }, t!("minmax.reset_drives.help"), out);
+            ui.add_space(2.0);
         }
 
         // The drives.
@@ -270,13 +306,28 @@ impl DriveView {
             ("reads", d.reads.map_or("–".to_string(), fmt_gb), None),
             ("writes", d.writes.map_or("–".to_string(), fmt_gb), None),
         ];
+        // What it does right now (LHM).
+        let device = state.hardware.as_deref().and_then(|h| lhm_device(d, h));
+        let sensor = |kind: &str, names: &[&str]| device.and_then(|h| names.iter().find_map(|n| h.sensors.iter().find(|s| s.kind == kind && s.name == *n)));
+        let mut live: Vec<(String, String)> = vec![];
+        if let Some(t) = sensor("Temperature", &["Composite Temperature", "Temperature"]) {
+            live.push((t!("health.live.temp"), with_extremes(t)));
+        }
+        if let (Some(r), Some(w)) = (sensor("Throughput", &["Read Rate"]), sensor("Throughput", &["Write Rate"])) {
+            live.push((t!("health.live.rw"), format!("{} / {}", fmt_value("Throughput", r.value), fmt_value("Throughput", w.value))));
+        }
+        if let Some(a) = sensor("Load", &["Total Activity"]) {
+            live.push((t!("health.live.activity"), fmt_value("Load", a.value)));
+        }
+        if let Some(u) = sensor("Load", &["Used Space"]) {
+            let free = sensor("Data", &["Free Space"]).map(|f| format!("  ·  {}", t!("health.live.free", size = fmt_gb(f.value)))).unwrap_or_default();
+            live.push((t!("health.live.used"), format!("{}{free}", fmt_value("Load", u.value))));
+        }
         ui.horizontal_top(|ui| {
-            egui::Grid::new("drive_fields").num_columns(4).spacing([10.0, 4.0]).show(ui, |ui| {
+            egui::Grid::new("drive_fields").num_columns(4).spacing([14.0, 4.0]).show(ui, |ui| {
                 for pair in fields.chunks(2) {
-                    for (i, (name, value, color)) in pair.iter().enumerate() {
-                        if i > 0 {
-                            ui.add_space(8.0);
-                        }
+                    // (No `add_space` between the pairs: in a grid it is no cell – egui stops a debug build on it.)
+                    for (name, value, color) in pair {
                         ui.label(RichText::new(t!(&format!("health.field.{name}"))).size(12.0).color(ui::muted(ui)));
                         let mut text = RichText::new(value);
                         if *name == "status" || *name == "temp" {
@@ -311,8 +362,31 @@ impl DriveView {
             });
         });
 
-        // The SMART table.
+        if !live.is_empty() {
+            ui.add_space(8.0);
+            ui.label(ui::caption(ui, &t!("health.live")));
+            egui::Grid::new("drive_live").num_columns(2).spacing([10.0, 4.0]).show(ui, |ui| {
+                for (name, value) in &live {
+                    ui.label(RichText::new(name).size(12.0).color(ui::muted(ui)));
+                    ui.label(value);
+                    ui.end_row();
+                }
+            });
+        }
+
+        // The SMART table, folded away until asked for.
         ui.add_space(10.0);
+        let fold = ui.add(egui::Button::new(RichText::new(format!("{}  {}", if self.smart_open { "▾" } else { "▸" }, t!("health.smart", n = d.attributes.len()))).strong()).frame(false));
+        if fold.hovered() {
+            out.footer = Some(t!("health.smart.help"));
+        }
+        if fold.clicked() {
+            self.smart_open = !self.smart_open;
+        }
+        if !self.smart_open {
+            return;
+        }
+        ui.add_space(4.0);
         let width = ui.available_width();
         // (column, width, right-aligned); the attribute takes what is left.
         let columns: [(&str, f32, bool); 6] = [("id", 50.0, false), ("attribute", 0.0, false), ("current", 60.0, true), ("worst", 55.0, true), ("threshold", 75.0, true), ("raw", 115.0, true)];

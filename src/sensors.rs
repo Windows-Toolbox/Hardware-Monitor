@@ -34,6 +34,15 @@ pub struct Sensor {
     pub value: f64,
     #[serde(default)]
     pub control: Option<Control>,
+    /// The lowest and highest value since the monitor started or since "Reset" (`history.rs`) – filled in by the
+    /// monitor for the window; the bridge does not send them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max: Option<f64>,
+    /// After a reset: since when they count (seconds since 1970); `None` = since the monitor started.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub since: Option<u64>,
 }
 
 /// One device or sub-device as the bridge sends it (a sub-device after its parent).

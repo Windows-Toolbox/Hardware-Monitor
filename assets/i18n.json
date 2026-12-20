@@ -40,8 +40,8 @@
     "en": "Refresh"
   },
   "page.refresh.text": {
-    "de": "Wie oft gemessen wird. Seltener = sparsamer. Die Symbole lesen nur CPU und GPU, das offene Detailfenster die Geräte des gewählten Tabs.",
-    "en": "How often values are measured. Less often = more efficient. The icons only read CPU and GPU, the open detail window reads the devices of the selected tab."
+    "de": "Wie oft gemessen wird. Seltener = sparsamer. Im Hintergrund liest der Monitor bei jeder Runde, was wenig kostet (CPU, RAM, Mainboard, Netzwerk, die Hauptwerte einer Nvidia-Karte), die ganze Grafikkarte alle 30 s und die Laufwerke jede Minute – für Min/Max und den Verlauf der letzten Stunde, nur im Arbeitsspeicher. Das offene Detailfenster liest die Geräte des gewählten Tabs.",
+    "en": "How often values are measured. Less often = more efficient. In the background the monitor reads what costs little each round (CPU, RAM, motherboard, network, the main values of an Nvidia card), the whole graphics card every 30 s and the drives every minute – for min/max and the last hour's history, in memory only. The open detail window reads the devices of the selected tab."
   },
   "page.refresh.icons": {
     "de": "Taskleisten-Symbole",
@@ -500,8 +500,8 @@
     "en": "Ctrl+A"
   },
   "window.hint": {
-    "de": "Klick auf einen Wert oder Gerätenamen kopiert ihn. Mehrere Zeilen: markieren (ziehen, Strg- oder Umschalt+Klick, Strg+A) und mit Strg+C kopieren. Maus über einen Wert erklärt ihn.",
-    "en": "Click a value or device name to copy it. Several rows: select them (drag, Ctrl+click or Shift+click, Ctrl+A) and copy with Ctrl+C. Hover over a value for an explanation."
+    "de": "Klick auf eine Zeile zeigt ihren Verlauf der letzten 60 Minuten, Klick auf einen Wert oder Gerätenamen kopiert ihn. Mehrere Zeilen: markieren (ziehen, Strg- oder Umschalt+Klick, Strg+A) und mit Strg+C kopieren. Maus über einen Wert erklärt ihn.",
+    "en": "Click a row to see its last 60 minutes, click a value or device name to copy it. Several rows: select them (drag, Ctrl+click or Shift+click, Ctrl+A) and copy with Ctrl+C. Hover over a value for an explanation."
   },
   "window.gear": {
     "de": "Einstellungen des Hardware-Monitors – öffnet seine Seite in der Toolbox (startet sie, falls nötig).",
@@ -1104,8 +1104,8 @@
     "en": "Name"
   },
   "fans.name.help": {
-    "de": "Ein Name für diesen Anschluss – er steht dann auch im Tab Mainboard. Leer = wieder „{name}“.",
-    "en": "A name for this header – it is shown in the tab Motherboard too. Empty = \"{name}\" again."
+    "de": "Ein Name für diesen Anschluss – er steht dann auch im Tab „Alles“. Leer = wieder „{name}“.",
+    "en": "A name for this header – it is shown in the tab All too. Empty = \"{name}\" again."
   },
   "fans.cpu_fan": {
     "de": "CPU-Lüfter",
@@ -1240,12 +1240,12 @@
     "en": "Copied the data of {model}"
   },
   "health.list.help": {
-    "de": "Klicke ein Laufwerk an, um unten seine Daten und SMART-Werte zu sehen.",
-    "en": "Click a drive to see its data and SMART values below."
+    "de": "Klicke ein Laufwerk an, um unten seine Daten, was es gerade tut, und seine SMART-Werte zu sehen.",
+    "en": "Click a drive to see its data, what it does right now and its SMART values below."
   },
   "health.hint": {
-    "de": "Zustand wie CrystalDiskInfo: Gut · Vorsicht (z. B. umgelagerte, schwebende oder nicht korrigierbare Sektoren einer Festplatte) · Schlecht (ein Wert unter seinem Grenzwert, oder das Laufwerk meldet eine kritische Warnung). Rohwerte sind hexadezimal. Wird alle 10 s neu gelesen, solange dieser Tab offen ist.",
-    "en": "Status like CrystalDiskInfo: Good · Caution (e.g. reallocated, pending or uncorrectable sectors on a hard disk) · Bad (a value below its threshold, or the drive reports a critical warning). Raw values are hexadecimal. Read again every 10 s while this tab is open."
+    "de": "Zustand wie CrystalDiskInfo: Gut · Vorsicht (z. B. umgelagerte, schwebende oder nicht korrigierbare Sektoren einer Festplatte) · Schlecht (ein Wert unter seinem Grenzwert, oder das Laufwerk meldet eine kritische Warnung). Rohwerte sind hexadezimal. Der Zustand wird alle 10 s neu gelesen, solange dieser Tab offen ist, die Werte von „Jetzt“ jede Runde.",
+    "en": "Status like CrystalDiskInfo: Good · Caution (e.g. reallocated, pending or uncorrectable sectors on a hard disk) · Bad (a value below its threshold, or the drive reports a critical warning). Raw values are hexadecimal. The status is read again every 10 s while this tab is open, the values under “Right now” each round."
   },
   "health.reading": {
     "de": "Laufwerkszustand wird gelesen …",
@@ -2222,5 +2222,189 @@
   "window.no_monitor": {
     "de": "Der Monitor liefert keine Werte. Läuft der Hardware Monitor, und ist er eingerichtet? Beides zeigt seine Seite in der Toolbox.",
     "en": "The monitor sends no values. Is the Hardware Monitor running, and is it set up? Its page in the Toolbox shows both."
+  },
+  "tab.overview": {
+    "de": "Übersicht",
+    "en": "Overview"
+  },
+  "hint.fans_moved": {
+    "de": "Die Lüfter stehen jetzt im Tab",
+    "en": "The fans are in the tab"
+  },
+  "col.now": {
+    "de": "jetzt",
+    "en": "now"
+  },
+  "col.min": {
+    "de": "Min",
+    "en": "Min"
+  },
+  "col.max": {
+    "de": "Max",
+    "en": "Max"
+  },
+  "minmax.since": {
+    "de": "Min / Max seit {time}",
+    "en": "Min / max since {time}"
+  },
+  "minmax.since_start": {
+    "de": "Min / Max seit {time} (Programmstart)",
+    "en": "Min / max since {time} (program start)"
+  },
+  "minmax.help": {
+    "de": "Min und Max zählen seit dem Start des Monitors – auch bei geschlossenem Fenster – oder seit „Zurücksetzen“. Sie liegen nur im Arbeitsspeicher; beim Beenden sind sie weg.",
+    "en": "Min and max count from the monitor's start – also while the window is closed – or from “Reset”. They are kept in memory only and gone when the monitor ends."
+  },
+  "minmax.reset": {
+    "de": "Zurücksetzen",
+    "en": "Reset"
+  },
+  "minmax.reset.help": {
+    "de": "Min und Max der Werte dieses Tabs beginnen ab jetzt neu.",
+    "en": "Min and max of this tab's values start again from now."
+  },
+  "minmax.reset_all.help": {
+    "de": "Min und Max beginnen ab jetzt neu – in allen Tabs.",
+    "en": "Min and max start again from now – in every tab."
+  },
+  "chart.title": {
+    "de": "{name} · letzte 60 Minuten",
+    "en": "{name} · last 60 minutes"
+  },
+  "chart.min_max": {
+    "de": "Min {min} · Max {max}",
+    "en": "Min {min} · Max {max}"
+  },
+  "chart.minus60": {
+    "de": "−60 min",
+    "en": "−60 min"
+  },
+  "chart.minus30": {
+    "de": "−30 min",
+    "en": "−30 min"
+  },
+  "chart.now": {
+    "de": "jetzt",
+    "en": "now"
+  },
+  "chart.empty": {
+    "de": "Noch kein Verlauf – er füllt sich, solange der Monitor läuft.",
+    "en": "No history yet – it fills while the monitor runs."
+  },
+  "chart.at": {
+    "de": "vor {minutes} min: {value}",
+    "en": "{minutes} min ago: {value}"
+  },
+  "chart.at_now": {
+    "de": "gerade eben: {value}",
+    "en": "just now: {value}"
+  },
+  "ov.hint": {
+    "de": "Klick auf eine Kachel zeigt ihren Verlauf der letzten 60 Minuten.",
+    "en": "Click a tile to see its last 60 minutes."
+  },
+  "ov.tile.help": {
+    "de": "{what} – Klick zeigt den Verlauf unten.",
+    "en": "{what} – click to see its history below."
+  },
+  "ov.load": {
+    "de": "Last {value}",
+    "en": "Load {value}"
+  },
+  "ov.cpu": {
+    "de": "CPU · {name}",
+    "en": "CPU · {name}"
+  },
+  "ov.gpu": {
+    "de": "GPU · {name}",
+    "en": "GPU · {name}"
+  },
+  "ov.board": {
+    "de": "Mainboard · {name}",
+    "en": "Motherboard · {name}"
+  },
+  "ov.board_warmest": {
+    "de": "Mainboard · wärmster Sensor",
+    "en": "Motherboard · warmest sensor"
+  },
+  "ov.fans": {
+    "de": "{n} von {m} Lüfteranschlüssen drehen",
+    "en": "{n} of {m} fan headers turning"
+  },
+  "ov.ram.title": {
+    "de": "RAM · belegt",
+    "en": "RAM · in use"
+  },
+  "ov.ram": {
+    "de": "{used} von {total} GB",
+    "en": "{used} of {total} GB"
+  },
+  "ov.drives": {
+    "de": "Laufwerke · wärmstes",
+    "en": "Drives · warmest"
+  },
+  "ov.drives.all": {
+    "de": "Alle {n}: {status}",
+    "en": "All {n}: {status}"
+  },
+  "ov.drives.some": {
+    "de": "{n} von {m}: {status}",
+    "en": "{n} of {m}: {status}"
+  },
+  "ov.plug": {
+    "de": "Steckdose · jetzt",
+    "en": "Smart plug · now"
+  },
+  "ov.estimate": {
+    "de": "PC · geschätzt",
+    "en": "PC · estimated"
+  },
+  "ov.today": {
+    "de": "heute bisher {energy}",
+    "en": "today so far {energy}"
+  },
+  "health.live": {
+    "de": "Jetzt",
+    "en": "Right now"
+  },
+  "health.live.temp": {
+    "de": "Temperatur",
+    "en": "Temperature"
+  },
+  "health.live.rw": {
+    "de": "Lesen / Schreiben",
+    "en": "Reading / writing"
+  },
+  "health.live.activity": {
+    "de": "Aktivität",
+    "en": "Activity"
+  },
+  "health.live.used": {
+    "de": "Belegt",
+    "en": "In use"
+  },
+  "health.live.free": {
+    "de": "{size} frei",
+    "en": "{size} free"
+  },
+  "health.smart": {
+    "de": "Alle SMART-Werte ({n})",
+    "en": "All SMART values ({n})"
+  },
+  "health.smart.help": {
+    "de": "Die SMART-Tabelle des Laufwerks auf- oder zuklappen.",
+    "en": "Unfold or fold the drive's SMART table."
+  },
+  "minmax.since_partly": {
+    "de": "Min / Max seit {time}, teils erst seit {later}",
+    "en": "Min / max since {time}, some only since {later}"
+  },
+  "minmax.reset_drives.help": {
+    "de": "Min und Max der Laufwerkstemperaturen beginnen ab jetzt neu.",
+    "en": "Min and max of the drive temperatures start again from now."
+  },
+  "ov.old_monitor": {
+    "de": "Der laufende Monitor ist noch die vorige Version – nach seinem Neustart erscheint hier die Übersicht (Toolbox: Hardware Monitor neu starten).",
+    "en": "The running monitor is still the previous version – the overview appears here after it restarts (Toolbox: restart the Hardware Monitor)."
   }
 }

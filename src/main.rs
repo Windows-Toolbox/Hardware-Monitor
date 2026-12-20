@@ -14,15 +14,18 @@
 #![windows_subsystem = "windows"]
 
 mod bridge;
+mod chart;
 mod content;
 mod drive_view;
 mod energy;
 mod fan_view;
 mod fans;
 mod hardware_data;
+mod history;
 mod link;
 mod monitor;
 mod nvml;
+mod overview_view;
 mod plug;
 mod power_view;
 mod sensors;
@@ -257,6 +260,11 @@ struct Monitor {
     window_want: link::Want,
     /// A window was just started – a second click does not start another.
     window_started: Option<Instant>,
+    /// The values whose last hour the window shows.
+    history_wanted: Vec<String>,
+    /// "Reset" in the window: the values whose minimum and maximum start again (empty = all) – the monitor takes them at
+    /// its next round.
+    resets: Vec<Vec<String>>,
 }
 
 impl Monitor {
@@ -274,6 +282,8 @@ impl Monitor {
             window: None,
             window_want: link::Want::default(),
             window_started: None,
+            history_wanted: vec![],
+            resets: vec![],
         }
     }
 
@@ -645,6 +655,7 @@ fn window_server(rt: Runtime<Monitor>) {
                 if p.window.as_ref().is_some_and(|w| Arc::ptr_eq(w, &conn)) {
                     p.window = None;
                     p.window_want = link::Want::default();
+                    p.history_wanted.clear();
                 }
             });
             rt.nudge();
@@ -681,6 +692,14 @@ fn window_said(rt: &Runtime<Monitor>, msg: link::ToMonitor) {
             rt.nudge();
         }
         link::ToMonitor::Geometry { value } => rt.update(|s| s.window = value),
+        link::ToMonitor::History { ids } => {
+            rt.with(|p, _| p.history_wanted = ids);
+            rt.nudge();
+        }
+        link::ToMonitor::Reset { ids } => {
+            rt.with(|p, _| p.resets.push(ids));
+            rt.nudge();
+        }
     }
 }
 

@@ -19,10 +19,18 @@ pub struct Tab {
     pub title: String,
     #[serde(default)]
     pub groups: Vec<Group>,
-    /// A tab of its own instead of values: "power", "fans", "health", "hardware_data", "all".
+    /// A tab of its own instead of values: "overview", "power", "fans", "health", "hardware_data", "all".
     #[serde(default)]
     pub view: Option<String>,
+    /// A line under the values (a text id) – with `hint_tab` a link to that tab.
+    #[serde(default)]
+    pub hint: Option<String>,
+    #[serde(default)]
+    pub hint_tab: Option<String>,
 }
+
+/// The devices the overview's tiles show.
+pub const OVERVIEW_DEVICES: [&str; 5] = ["cpu", "gpu", "motherboard", "ram", "drive"];
 
 #[derive(Deserialize, Debug, Clone, PartialEq)]
 pub struct Group {
@@ -91,7 +99,7 @@ impl Content {
 
     /// When the file cannot be read: everything LHM finds, so the window still works.
     pub fn fallback() -> Content {
-        Content { tabs: vec![Tab { title: "tab.all".into(), groups: vec![], view: Some("all".into()) }], explanations: vec![], type_explanations: Default::default() }
+        Content { tabs: vec![Tab { title: "tab.all".into(), groups: vec![], view: Some("all".into()), hint: None, hint_tab: None }], explanations: vec![], type_explanations: Default::default() }
     }
 
     /// The footer's explanation of a value: the first entry whose pattern matches the whole name.
@@ -143,6 +151,7 @@ pub fn want(tab: &Tab) -> Want {
     match tab.view.as_deref() {
         Some("all") => Want { view: "list".into(), devices: None },
         Some("hardware_data") => Want::default(),
+        Some("overview") => Want { view: "overview".into(), devices: Some(OVERVIEW_DEVICES.iter().map(|d| d.to_string()).collect()) },
         Some(view) => Want { view: view.into(), devices: None },
         None => {
             let mut d: Vec<String> = tab.groups.iter().map(|g| g.device.clone()).collect();
@@ -328,6 +337,11 @@ mod tests {
         let c = Content::parse(&text).unwrap();
         assert!(c.tabs.len() >= 10);
         assert!(c.tabs.iter().any(|t| t.view.as_deref() == Some("fans")));
+        assert_eq!(c.tabs[0].view.as_deref(), Some("overview"), "the overview comes first");
+        // Every link points at a tab that is there.
+        for t in c.tabs.iter().filter_map(|t| t.hint_tab.as_ref()) {
+            assert!(c.tabs.iter().any(|x| x.title == *t), "{t}");
+        }
     }
 
     #[test]
@@ -353,14 +367,25 @@ mod tests {
                 {"id": "f1", "type": "Fan", "name": "Fan #2", "value": 900.0},
                 {"id": "c1", "type": "Control", "name": "Fan #2", "value": 40.0, "control": {"min": 0, "max": 100}}]}
         ]}));
-        let temps = c.tabs.iter().find(|t| t.title == "tab.temperatures").unwrap();
-        let rows = rows(temps, &reading.hardware);
+        let cpu = c.tabs.iter().find(|t| t.title == "tab.cpu").unwrap();
+        let rows = rows(cpu, &reading.hardware);
         let texts: Vec<&str> = rows.iter().map(|r| r.text.as_str()).collect();
-        assert_eq!(texts, vec!["AMD Ryzen 5 5600X", "Core (Tctl/Tdie)", "CCD1 (Tdie)", "MSI – Nuvoton", "Fans", "Fan #2"]);
-        let RowKind::Value { second, .. } = &rows[5].kind else { panic!() };
-        assert_eq!(second.as_ref().map(|s| s.value), Some(40.0), "the control is the bar of the speed");
+        assert_eq!(texts, vec!["AMD Ryzen 5 5600X", "Core (Tctl/Tdie)", "CCD1 (Tdie)"]);
         assert_eq!(c.explain(&reading.hardware[0].sensors[1]), kit::i18n::text("explain.temp.ccd").replace("{0}", "1").replace("{}", "1"));
-        assert_eq!(want(temps).devices, Some(vec!["cpu".to_string(), "gpu".to_string(), "motherboard".to_string()]));
-        assert!(shown(temps, &["cpu".into()]) && !shown(c.tabs.iter().find(|t| t.title == "tab.battery").unwrap(), &["cpu".into()]));
+        assert_eq!(want(cpu).devices, Some(vec!["cpu".to_string()]));
+        assert!(shown(cpu, &["cpu".into()]) && !shown(c.tabs.iter().find(|t| t.title == "tab.battery").unwrap(), &["cpu".into()]));
+        // A section with one_row: the fan's control becomes the bar of its speed.
+        let tab = Content::parse(r#"{"tabs": [{"title": "x", "groups": [{"device": "motherboard", "values": [
+            {"section": "section.fans", "one_row": true, "values": [{"sensor": "*Fan*", "type": "Fan"}, {"sensor": "*Fan*", "type": "Control"}]}]}]}]}"#).unwrap().tabs.remove(0);
+        let rows = super::rows(&tab, &reading.hardware);
+        assert_eq!(rows.iter().map(|r| r.text.as_str()).collect::<Vec<_>>(), vec!["MSI – Nuvoton", "Fans", "Fan #2"]);
+        let RowKind::Value { second, .. } = &rows[2].kind else { panic!() };
+        assert_eq!(second.as_ref().map(|s| s.value), Some(40.0), "the control is the bar of the speed");
+        // The overview reads the devices of its tiles; the fans stand only in the tab "Fans" now.
+        let overview = c.tabs.iter().find(|t| t.view.as_deref() == Some("overview")).unwrap();
+        assert_eq!(want(overview).devices.unwrap().len(), OVERVIEW_DEVICES.len());
+        let gpu = c.tabs.iter().find(|t| t.title == "tab.gpu").unwrap();
+        assert!(gpu.groups.iter().all(|g| g.values.iter().all(|v| !matches!(v, Entry::Section { .. }))));
+        assert_eq!(gpu.hint_tab.as_deref(), Some("tab.fans"));
     }
 }

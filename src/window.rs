@@ -3,21 +3,25 @@
 //! closed, giving all its memory back. What it shows comes from `detail_window.json` (`content.rs`).
 //!
 //! The two temperatures large at the top, privacy mode, "Loading data …" / "● Live", the
-//! gear (the page in the Toolbox); tabs that wrap; in a list tab the devices with their values – a click on a value
-//! or a device name copies it, rows can be selected (click, Ctrl/Shift+click, dragging) and copied (Ctrl+C, right
-//! click), the footer explains the value under the mouse. Size and position are kept.
+//! gear (the page in the Toolbox); tabs that wrap; in a list tab the devices with their values, each with its minimum
+//! and maximum since the monitor started (or since "Reset") – a click on a row shows its last hour below it
+//! (`chart.rs`), a click on a value or a device name copies it, rows can be selected (click, Ctrl/Shift+click,
+//! dragging) and copied (Ctrl+C, right click), the footer explains the value under the mouse. Size and position are
+//! kept.
 
 use std::collections::BTreeSet;
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use eframe::egui::{self, Align2, Color32, FontId, Key, RichText, Sense, ViewportCommand};
 use kit::ipc::{self, Conn};
 use kit::t;
 use kit::ui;
 
+use crate::chart;
 use crate::content::{self, Content, Row, RowKind};
+use crate::history::Series;
 use crate::hardware_data::{self, HardwareData};
 use crate::energy::num;
 use crate::link::{self, State, ToMonitor, ToWindow, Want};
@@ -150,6 +154,23 @@ pub struct ViewOut {
     pub footer: Option<String>,
     pub copy: Option<(String, String)>,
     pub send: Vec<ToMonitor>,
+    /// The values whose last hour the view shows this frame.
+    pub history: Vec<String>,
+    /// A link was clicked: go to this tab (its title).
+    pub goto: Option<String>,
+}
+
+/// The row whose last hour is shown below it.
+#[derive(Clone, PartialEq)]
+struct ChartRow {
+    key: String,
+    sensor: String,
+}
+
+/// What a list of values has besides its rows: the histories the monitor sent, the line at its end.
+struct Extras<'a> {
+    history: &'a [Series],
+    hint: Option<(String, String)>,
 }
 
 /// A short message in the footer.
@@ -185,6 +206,7 @@ struct App {
     /// The privacy switch as just clicked – shown at once, until the monitor's answer says the same (or it is late).
     privacy_clicked: Option<(bool, Instant)>,
     power: crate::power_view::PowerView,
+    overview: crate::overview_view::OverviewView,
     fans: crate::fan_view::FanView,
     drives: crate::drive_view::DriveView,
     /// Hardware data: read once per window, when the tab is first shown.
@@ -194,6 +216,10 @@ struct App {
     hw_overview: bool,
     /// A category's "Copy" was clicked.
     hw_copy: Option<usize>,
+    /// A list tab: the row whose last hour is shown.
+    chart: Option<ChartRow>,
+    /// The values whose history the monitor was last asked for.
+    history_asked: Vec<String>,
 }
 
 /// The row under the mouse this frame, and what a click there would copy.
@@ -223,18 +249,30 @@ impl App {
             opened: Instant::now(),
             privacy_clicked: None,
             power: Default::default(),
+            overview: Default::default(),
             fans: Default::default(),
             drives: Default::default(),
             hw: None,
             hw_reading: None,
             hw_overview: true,
             hw_copy: None,
+            chart: None,
+            history_asked: vec![],
         }
     }
 
     fn select_title(&mut self, title: &str) {
         if let Some(i) = self.content.tabs.iter().position(|t| t.title == title) {
+            self.show_tab(i);
+        }
+    }
+
+    fn show_tab(&mut self, i: usize) {
+        if self.tab != i {
             self.tab = i;
+            self.selected.clear();
+            self.anchor = None;
+            self.chart = None;
         }
     }
 
@@ -338,13 +376,14 @@ impl eframe::App for App {
         let present = state.present.clone();
         let visible: Vec<usize> = (0..self.content.tabs.len()).filter(|&i| present.as_ref().is_none_or(|p| content::shown(&self.content.tabs[i], p))).collect();
         if !visible.contains(&self.tab) {
-            self.tab = visible.first().copied().unwrap_or(0);
+            self.show_tab(visible.first().copied().unwrap_or(0));
         }
         self.send_want(minimized);
         let tab = self.content.tabs.get(self.tab).cloned();
         let want = self.want.clone().unwrap_or_default();
-        let answered = state.answers == want && (state.hardware.is_some() || !matches!(want.view.as_str(), "list" | "fans"));
-        let loaded = answered && !(state.loading && want.view == "list");
+        // (A monitor of the previous version – `started` 0 – sends no hardware for the overview: it says so there.)
+        let answered = state.answers == want && (state.hardware.is_some() || !matches!(want.view.as_str(), "list" | "fans" | "overview") || (want.view == "overview" && state.started == 0));
+        let loaded = answered && !(state.loading && matches!(want.view.as_str(), "list" | "overview"));
         if loaded {
             self.live = true;
         }
@@ -394,9 +433,7 @@ impl eframe::App for App {
             let labels: Vec<String> = visible.iter().map(|&i| content::label(&self.content.tabs[i].title)).collect();
             let chosen = visible.iter().position(|&i| i == self.tab).unwrap_or(usize::MAX);
             if let Some(k) = ui::tab_bar(ui, &labels, chosen) {
-                self.tab = visible[k];
-                self.selected.clear();
-                self.anchor = None;
+                self.show_tab(visible[k]);
             }
         });
 
@@ -419,7 +456,20 @@ impl eframe::App for App {
                 if let Some(tab) = &tab {
                     let rows = if answered { with_fan_names(content::rows(tab, state.hardware.as_deref().unwrap_or_default()), &state.fans) } else { vec![] };
                     let empty = if answered { t!("window.no_sensors") } else { t!("window.loading_sensors") };
-                    hover = self.list(ui, &ctx, rows, empty, &state.settings);
+                    if !rows.is_empty() {
+                        list_extremes_bar(ui, &rows, &state, &mut out);
+                    }
+                    let hint = tab.hint.as_ref().map(|h| (content::label(h), tab.hint_tab.clone().unwrap_or_default()));
+                    hover = self.list(ui, &ctx, rows, empty, &state.settings, Some(Extras { history: &state.history, hint }), &mut out);
+                    out.history = self.chart.iter().map(|c| c.sensor.clone()).collect();
+                }
+            }
+            Some("overview") => {
+                if answered {
+                    self.overview.show(ui, &state, &mut out);
+                } else {
+                    ui.add_space(12.0);
+                    ui.label(RichText::new(t!("window.loading_sensors")).color(ui::muted(ui)));
                 }
             }
             Some("power") => self.power.show(ui, &state, &mut out),
@@ -430,6 +480,14 @@ impl eframe::App for App {
         });
         for msg in &out.send {
             self.send(msg);
+        }
+        // The last hour of what is shown – the monitor sends it each round until told otherwise.
+        if out.history != self.history_asked {
+            self.send(&ToMonitor::History { ids: out.history.clone() });
+            self.history_asked = out.history.clone();
+        }
+        if let Some(tab) = out.goto.take() {
+            self.select_title(&tab);
         }
         if let Some((text, message)) = out.copy {
             self.copy(&ctx, text, message);
@@ -596,7 +654,7 @@ impl App {
         ui.add_space(4.0);
         let rows = self.hw.as_ref().map(|hw| content::hardware_rows(&hw.data, self.hw_overview, private)).unwrap_or_default();
         let empty = if self.hw.is_some() { t!("hw.no_data") } else { t!("hw.reading") };
-        let hover = self.list(ui, ctx, rows, empty, &state.settings);
+        let hover = self.list(ui, ctx, rows, empty, &state.settings, None, out);
         if let Some(i) = self.hw_copy.take()
             && let Some((category, devices)) = self.hw.as_ref().and_then(|hw| hw.data.get(i))
         {
@@ -610,9 +668,10 @@ impl App {
         hover
     }
 
-    /// A list of rows (a list tab, or the hardware data); `empty`: what stands there without rows. The row under the
-    /// mouse comes back for the footer.
-    fn list(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, rows: Vec<Row>, empty: String, settings: &link::Settings) -> Option<Hover> {
+    /// A list of rows (a list tab, or the hardware data); `empty`: what stands there without rows. With `extras` (a
+    /// list tab) a value has its minimum and maximum beside it and a click on its row shows its last hour. The row
+    /// under the mouse comes back for the footer.
+    fn list(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, rows: Vec<Row>, empty: String, settings: &link::Settings, extras: Option<Extras>, out: &mut ViewOut) -> Option<Hover> {
         if rows.is_empty() {
             ui.add_space(12.0);
             ui.label(RichText::new(empty).color(ui::muted(ui)));
@@ -631,6 +690,11 @@ impl App {
                 hidden_below = Some(row.depth);
             }
         }
+        // A chart whose row is gone (its device folded away, another reading) closes.
+        if self.chart.as_ref().is_some_and(|c| !visible.iter().any(|r| r.key == c.key)) {
+            self.chart = None;
+        }
+        let extremes = extras.is_some();
         let with_percent = rows.iter().any(|r| matches!(&r.kind, RowKind::Value { second: Some(_), .. }));
         let bar_width = if with_percent { BAR_WITH_PERCENT } else { BAR_WIDTH };
         let keys: Vec<String> = visible.iter().map(|r| r.key.clone()).collect();
@@ -643,8 +707,19 @@ impl App {
         // What to copy and the footer's message for it.
         let mut copied: Option<(String, String)> = None;
         let mut menu_action: Option<(&'static str, Option<String>)> = None;
+        let mut chart_clicked: Option<ChartRow> = None;
         egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
+            if extremes {
+                let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 18.0), Sense::hover());
+                let cols = Columns::of(rect);
+                let painter = ui.painter_at(rect);
+                let headers = [(cols.now, "col.now"), (cols.min, "col.min"), (cols.max, "col.max")];
+                for (x, id) in headers.into_iter().take(if cols.extremes { 3 } else { 1 }) {
+                    let g = ui::caption_galley(ui, &t!(id));
+                    painter.galley(egui::pos2(x - g.size().x, rect.center().y - g.size().y / 2.0), g, ui::muted(ui));
+                }
+            }
             for row in &visible {
                 let width = ui.available_width();
                 let (rect, resp) = ui.allocate_exact_size(egui::vec2(width, ROW), Sense::click_and_drag());
@@ -730,6 +805,37 @@ impl App {
                             hover = Some(Hover { explain: hardware_data::explanation(field).unwrap_or_else(|| format!("{}: {value}", row.text)) });
                         }
                     }
+                    RowKind::Value { sensor, second, device } if extremes && second.is_none() => {
+                        // jetzt | Min | Max | ▸ – the name takes what is left.
+                        let (value, color) = shown(ui, settings, sensor, second, device);
+                        let cols = Columns::of(rect);
+                        let name_area = egui::Rect::from_min_max(rect.min, egui::pos2(cols.now - 78.0, rect.max.y));
+                        ui.painter_at(name_area).text(egui::pos2(rect.min.x + indent + 18.0, y), Align2::LEFT_CENTER, &row.text, FontId::proportional(13.0), text_color);
+                        let value_rect = painter.text(egui::pos2(cols.now, y), Align2::RIGHT_CENTER, &value, FontId::proportional(13.0), color);
+                        let muted = ui::muted(ui);
+                        if let (Some(lo), Some(hi), true) = (sensor.min, sensor.max, cols.extremes) {
+                            painter.text(egui::pos2(cols.min, y), Align2::RIGHT_CENTER, fmt_value(&sensor.kind, lo), FontId::proportional(12.5), muted);
+                            let hot = if sensor.kind == "Temperature" && !NO_TRAFFIC_LIGHT.iter().any(|p| content::glob(p, &sensor.name)) {
+                                let (warn, hot) = limits(settings, if device == "gpu" { "gpu" } else { "cpu" });
+                                if hi >= warn as f64 { level_color(ui, Some(hi), warn, hot) } else { muted }
+                            } else {
+                                muted
+                            };
+                            painter.text(egui::pos2(cols.max, y), Align2::RIGHT_CENTER, fmt_value(&sensor.kind, hi), FontId::proportional(12.5), hot);
+                        }
+                        let open = self.chart.as_ref().is_some_and(|c| c.key == row.key);
+                        painter.text(egui::pos2(cols.arrow, y), Align2::CENTER_CENTER, if open { "▾" } else { "▸" }, FontId::proportional(11.0), muted);
+                        if pointer.is_some_and(|p| value_rect.expand(4.0).contains(p)) {
+                            over_copyable = Some(value.clone());
+                        }
+                        let plain = ctx.input(|i| !i.modifiers.ctrl && !i.modifiers.shift);
+                        if resp.clicked() && plain && over_copyable.is_none() {
+                            chart_clicked = Some(ChartRow { key: row.key.clone(), sensor: sensor.id.clone() });
+                        }
+                        if resp.hovered() {
+                            hover = Some(Hover { explain: format!("{}: {}", sensor.name, self.content.explain(sensor)) });
+                        }
+                    }
                     RowKind::Value { sensor, second, device } => {
                         let (value, color) = shown(ui, settings, sensor, second, device);
                         let bar_left = rect.max.x - bar_width;
@@ -783,6 +889,15 @@ impl App {
                     self.dragging = true;
                     self.anchor = Some(row.key.clone());
                 }
+                if let (Some(c), RowKind::Value { sensor, .. }, Some(x)) = (&self.chart, &row.kind, &extras)
+                    && c.key == row.key
+                {
+                    let (area, _) = ui.allocate_exact_size(egui::vec2(width, chart::HEIGHT + 6.0), Sense::hover());
+                    let area = egui::Rect::from_min_max(egui::pos2(area.min.x + indent + 18.0, area.min.y + 2.0), egui::pos2(area.max.x - 4.0, area.max.y - 4.0));
+                    if let Some(text) = chart::show(ui, area, &row.text, &sensor.kind, x.history.iter().find(|h| h.id == sensor.id)) {
+                        hover = Some(Hover { explain: text });
+                    }
+                }
                 let copy_one = self.copy_one(row);
                 resp.context_menu(|ui| {
                     let label = if matches!(row.kind, RowKind::Value { .. } | RowKind::Info { .. }) { t!("menu.copy_value") } else { t!("menu.copy_name") };
@@ -801,7 +916,22 @@ impl App {
                     }
                 });
             }
+            // The line at the end: a text and a link to another tab.
+            if let Some((text, tab)) = extras.as_ref().and_then(|x| x.hint.clone()) {
+                ui.add_space(10.0);
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    ui.add_space(6.0);
+                    ui.label(RichText::new(text).size(12.0).color(ui::muted(ui)));
+                    if !tab.is_empty() && ui.link(RichText::new(content::label(&tab)).size(12.0)).clicked() {
+                        out.goto = Some(tab.clone());
+                    }
+                });
+            }
         });
+        if let Some(c) = chart_clicked {
+            self.chart = if self.chart.as_ref() == Some(&c) { None } else { Some(c) };
+        }
 
         // Dragging with the button down selects everything between where it started and the row under the mouse.
         if self.dragging {
@@ -917,6 +1047,99 @@ impl App {
     }
 }
 
+/// Where the columns of a value row end (right edges; the arrow's middle).
+struct Columns {
+    now: f32,
+    min: f32,
+    max: f32,
+    arrow: f32,
+    /// Minimum and maximum shown: not in a narrow window (below `NARROW`), where they left the names no room – they
+    /// stay in the chart a click opens.
+    extremes: bool,
+}
+
+/// Below this width a list tab shows no minimum and maximum columns.
+const NARROW: f32 = 440.0;
+
+impl Columns {
+    fn of(rect: egui::Rect) -> Columns {
+        let arrow = rect.max.x - 12.0;
+        let max = arrow - 14.0;
+        let min = max - 72.0;
+        if rect.width() < NARROW {
+            return Columns { now: max, min, max, arrow, extremes: false };
+        }
+        Columns { now: min - 80.0, min, max, arrow, extremes: true }
+    }
+}
+
+/// A moment as "14:30" – with the date when it was not today.
+fn moment(seconds: u64) -> String {
+    let at = UNIX_EPOCH + Duration::from_secs(seconds);
+    let (y, m, d, _) = crate::energy::local(at);
+    let (ty, tm, td, _) = crate::energy::local(SystemTime::now());
+    let time = crate::energy::clock(at);
+    if (y, m, d) == (ty, tm, td) { time } else { format!("{} {time}", crate::energy::day_month(d as u32, m as u32)) }
+}
+
+/// "Min / Max since 08:02 (program start)", "… since 14:30" after a reset – or, when some of the values were reset
+/// later than others (a reset in one tab, the overview shows them all), "… since 08:02, some only since 14:30".
+/// `sinces`: each value's `Sensor::since` (`None` = since the start).
+pub fn since_text(sinces: &[Option<u64>], started: u64) -> String {
+    let all: Vec<u64> = sinces.iter().map(|s| s.unwrap_or(started)).collect();
+    let oldest = all.iter().copied().min().unwrap_or(started);
+    let newest = all.iter().copied().max().unwrap_or(started);
+    if newest > oldest {
+        t!("minmax.since_partly", time = moment(oldest), later = moment(newest))
+    } else if oldest <= started {
+        t!("minmax.since_start", time = moment(started))
+    } else {
+        t!("minmax.since", time = moment(oldest))
+    }
+}
+
+/// Since when the minimum and maximum of these values count, and "Reset" – which sends `reset`. Nothing with a
+/// monitor of the previous version (it sends no minimum and maximum, `started` is 0).
+pub fn extremes_bar(ui: &mut egui::Ui, sensors: &[&Sensor], started: u64, reset: ToMonitor, help: String, out: &mut ViewOut) {
+    if started == 0 {
+        return;
+    }
+    let sinces: Vec<Option<u64>> = sensors.iter().filter(|s| s.min.is_some()).map(|s| s.since).collect();
+    ui.add_space(4.0);
+    ui.horizontal(|ui| {
+        let l = ui.label(RichText::new(since_text(&sinces, started)).size(12.0).color(ui::muted(ui)));
+        if l.hovered() {
+            out.footer = Some(t!("minmax.help"));
+        }
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let b = ui.button(t!("minmax.reset"));
+            if b.hovered() {
+                out.footer = Some(help);
+            }
+            if b.clicked() {
+                out.send.push(reset);
+            }
+        });
+    });
+    ui.add_space(2.0);
+}
+
+/// Above a list tab: `extremes_bar` for its values; "Reset" resets those.
+fn list_extremes_bar(ui: &mut egui::Ui, rows: &[Row], state: &State, out: &mut ViewOut) {
+    let sensors: Vec<&Sensor> = rows
+        .iter()
+        .flat_map(|r| match &r.kind {
+            RowKind::Value { sensor, second, .. } => vec![Some(sensor.as_ref()), second.as_deref()],
+            _ => vec![],
+        })
+        .flatten()
+        .collect();
+    let mut ids: Vec<String> = sensors.iter().map(|s| s.id.clone()).collect();
+    ids.sort();
+    ids.dedup();
+    extremes_bar(ui, &sensors, state.started, ToMonitor::Reset { ids }, t!("minmax.reset.help"), out);
+}
+
 /// The names given in the tab "Fans" stand before LHM's: "CPU cooler (Fan #2)".
 fn with_fan_names(mut rows: Vec<Row>, fans: &[link::Fan]) -> Vec<Row> {
     for row in &mut rows {
@@ -927,4 +1150,22 @@ fn with_fan_names(mut rows: Vec<Row>, fans: &[link::Fan]) -> Vec<Row> {
         }
     }
     rows
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn since_when() {
+        kit::texts!();
+        kit::i18n::set_language("en");
+        let started = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs() - 3600;
+        let at = |s: u64| moment(s);
+        assert_eq!(since_text(&[None, None], started), format!("Min / max since {} (program start)", at(started)));
+        // A reset of all of them.
+        assert_eq!(since_text(&[Some(started + 600), Some(started + 600)], started), format!("Min / max since {}", at(started + 600)));
+        // Some reset later (a reset in another tab) – said so.
+        assert_eq!(since_text(&[None, Some(started + 600)], started), format!("Min / max since {}, some only since {}", at(started), at(started + 600)));
+    }
 }

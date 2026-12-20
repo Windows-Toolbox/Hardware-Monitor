@@ -62,8 +62,12 @@ removes the task and the folder too.
                   HardwareMonitor.exe --window  (the detail window, a process of its own while it is open)
 ```
 
-- **The monitor** (`monitor.rs`) runs on the program's worker: it starts the bridge through its task, reads CPU and
-  GPU first, the rest in the background; the Nvidia temperature comes from `nvml.dll` directly. Efficiency mode while
+- **The monitor** (`monitor.rs`) runs on the program's worker: it starts the bridge through its task, opens CPU and
+  GPU first, the rest in the background. Each round it reads what costs little – CPU, RAM, motherboard, network – and
+  the Nvidia card's main values straight from `nvml.dll`; the whole card through LHM every 30 s and the drives every
+  minute (measured 2026-12-20: the card costs the bridge ~25 ms, the drives ~16 ms, the rest ~8 ms per round). All of
+  it goes into each value's minimum, maximum and last hour (`history.rs`) – in memory only, nothing is written to the
+  disk, and gone when the monitor ends. Efficiency mode while
   idle. It controls the fans, logs the power and reads the smart plug.
 - **The detail window** (`window.rs`) says over its pipe what it shows; the monitor then reads that each round and
   sends it. Closing the window gives all its memory back.
@@ -91,8 +95,9 @@ into a signed zip and publishes it as a GitHub release (the version from `Cargo.
 | `src/sensors.rs`, `src/nvml.rs` | what the bridge reads and what is chosen from it; the Nvidia values straight from the driver |
 | `src/fans.rs`, `src/energy.rs`, `src/plug.rs` | fan curves, the power estimate and logs, the smart plug (Modbus TCP, mDNS) |
 | `src/window.rs`, `src/link.rs` | the detail window and what goes between it and the monitor |
+| `src/history.rs`, `src/chart.rs` | each value's minimum, maximum and last hour (in the monitor's memory), and its chart in the window |
 | `src/content.rs`, `detail_window.json` | which tab shows which values |
-| `src/power_view.rs`, `src/fan_view.rs`, `src/drive_view.rs`, `src/hardware_data.rs` | the tabs Power, Fans, Drive health, Hardware data |
+| `src/overview_view.rs`, `src/power_view.rs`, `src/fan_view.rs`, `src/drive_view.rs`, `src/hardware_data.rs` | the tabs Overview, Power, Fans, Drives, Hardware data |
 | `assets/` | `i18n.json` (all texts), `icon.ico` |
 
 ## Checklist
@@ -111,7 +116,7 @@ into a signed zip and publishes it as a GitHub release (the version from `Cargo.
   on the developer PC; the old file went at the next start)
 - ◐ Fans tab with groups (2026-11-24, seen in screenshots with the real fans, not clicked by hand): the switch
   Graphics card | Motherboard | CPU, fan channels with their hover text, headers that do not turn folded away, names
-  and "CPU fan" for headers (`fan_names`, `cpu_fans` in `settings.json`; the names also stand in the list tabs),
+  and "CPU fan" for headers (`fan_names`, `cpu_fans` in `settings.json`; the names also stand in the tab "All"; until 2026-12-20 the fans were in the list tabs too),
   several fans edited together (Ctrl / Shift+click, "select all"), "Boost" (5 s at 100 %, the monitor ends it)
 - ◐ The detail window in the compact look of the kit (2026-11-24, seen in screenshots): smaller text, tabs as text
   with an underline, the fan groups as one switch, column headings in small capitals
@@ -125,6 +130,13 @@ into a signed zip and publishes it as a GitHub release (the version from `Cargo.
 - ◐ 2026-12-12, covered by tests, not tried in the running program yet: **Test** while the monitor runs goes over its
   connection (before, it always failed and held up the taskbar and the fans for 15 s); the smart plug is read on a
   thread of its own, so one that does not answer holds up nothing (to try: pull it or its Wi-Fi for a minute)
+- ◐ Overview, minimum / maximum and history (2026-12-20, seen in screenshots against a stand-in monitor with the
+  developer PC's values; the monitor's side only by unit tests): the tab "Temperatures" became "Overview" (a tile
+  per device, a click shows its last hour); every list tab has the columns now / Min / Max since the monitor started,
+  "Reset" per tab (in the overview: all tabs) and a click on a row shows its last hour below it; the fans stand only
+  in the tab "Fans"; "Drives" and "Drive health" are one tab (the values of right now, the SMART table folded away);
+  in the background the monitor reads the cheap values each round, the card's main values through NVML, the whole
+  card every 30 s and the drives every minute
 - ◐ A fresh PC from the release zip alone
 
 ## Later

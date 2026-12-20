@@ -1,13 +1,17 @@
 //! The monitor: it runs on the program's worker thread while the program is started. This exe itself has no admin
 //! rights; the bridge (`bridge.rs`) has them and reads LibreHardwareMonitor. Economical in the background: CPU and
-//! GPU open first (the taskbar has values within a second), the rest loads meanwhile; each round reads only the CPU
-//! – the Nvidia temperature comes from `nvml.dll` directly – and the efficiency mode is on. While the detail window
-//! is open, it also reads what the window shows and sends it there (`link.rs`); it controls the fans (`fans.rs`)
-//! and logs the power (`energy.rs`, `plug.rs`).
+//! GPU open first (the taskbar has values within a second), the rest loads meanwhile, and the efficiency mode is on.
+//! Each round reads what costs little – CPU, RAM, motherboard, network – and the Nvidia card's main values straight
+//! from `nvml.dll`; the whole card through LHM only every `GPU_EVERY`, the drives every `DRIVES_EVERY` (measured
+//! 2026-12-20: the card costs the bridge ~25 ms, the drives ~16 ms, the rest together ~8 ms). All of it goes into the
+//! minimum, maximum and last hour of each value (`history.rs`), so they are there when the window opens. While the
+//! detail window is open, it also reads what the window shows and sends it there (`link.rs`); it controls the fans
+//! (`fans.rs`) and logs the power (`energy.rs`, `plug.rs`).
 
+use std::collections::HashMap;
 use std::net::Ipv4Addr;
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use kit::app::{self, Runtime};
 use kit::proto::{Health, Live};
@@ -18,14 +22,19 @@ use serde_json::{Map, Value, json};
 use crate::bridge::{self, Bridge};
 use crate::energy::{self, EnergyLog, MinuteLog, PlugLog};
 use crate::fans::{self, Controller, Fans};
+use crate::history::History;
 use crate::link::{self, ToWindow};
 use crate::nvml::Nvml;
 use crate::plug::{self, Plug};
-use crate::sensors::{self, Reading};
+use crate::sensors::{self, Hardware, Reading, Sensor};
 use crate::{Monitor, Phase, Report, Settings};
 
-/// Between two drive health readings while that tab is shown.
+/// Between two drive health readings while that tab or the overview is shown.
 const HEALTH_EVERY: Duration = Duration::from_secs(10);
+/// The whole graphics card through LHM while nothing shows it – NVML gives its main values every round.
+const GPU_EVERY: Duration = Duration::from_secs(30);
+/// The drives through LHM (temperatures, rates) while nothing shows them – their temperatures change slowly.
+const DRIVES_EVERY: Duration = Duration::from_secs(60);
 /// After the bridge could not be started or has gone: the next try.
 const RETRY: Duration = Duration::from_secs(10);
 /// While no plug was found: the next look.
@@ -233,9 +242,16 @@ fn wanted(rt: &Runtime<Monitor>) -> bool {
     rt.running()
 }
 
+/// Seconds since 1970.
+fn seconds(at: SystemTime) -> u64 {
+    at.duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
 /// Runs until the program is stopped.
 pub fn run(rt: &Runtime<Monitor>) {
     publish(rt, Report::starting());
+    // The minimum and maximum count from here – also over a new connection to the bridge.
+    let mut history = History::new(seconds(SystemTime::now()));
     while wanted(rt) {
         crate::do_orders(rt, None);
         if !setup::pending(bridge::ID, &bridge::steps()).is_empty() {
@@ -245,7 +261,7 @@ pub fn run(rt: &Runtime<Monitor>) {
         }
         match Bridge::start() {
             Ok(b) => {
-                if let Err(why) = session(rt, &b) {
+                if let Err(why) = session(rt, &b, &mut history) {
                     app::log(&format!("the Rust monitor stopped reading: {why}"));
                     if b.hung() {
                         drop(b);
@@ -271,7 +287,7 @@ pub fn run(rt: &Runtime<Monitor>) {
 
 /// One connection to the bridge: open, then read round after round. `Err` when the bridge failed. However it ends,
 /// every fan is handed back and the logs are saved.
-fn session(rt: &Runtime<Monitor>, b: &Bridge) -> Result<(), String> {
+fn session(rt: &Runtime<Monitor>, b: &Bridge, history: &mut History) -> Result<(), String> {
     let opened = b.ask(json!({"cmd": "open", "groups": sensors::FAST_GROUPS}))?;
     if opened["elevated"].as_bool() != Some(true) {
         app::log("the bridge runs without admin rights – CPU and motherboard values are missing");
@@ -287,6 +303,9 @@ fn session(rt: &Runtime<Monitor>, b: &Bridge) -> Result<(), String> {
     let mut drives: Option<Value> = None;
     let mut drives_read: Option<Instant> = None;
     let mut efficiency = None;
+    // When the card and the drives were last read through LHM; the ids of the card's values for NVML's.
+    let (mut gpu_read, mut storage_read): (Option<Instant>, Option<Instant>) = (None, None);
+    let mut gpu_ids: HashMap<(String, String), String> = HashMap::new();
     let result = loop {
         if !wanted(rt) {
             break Ok(());
@@ -299,6 +318,9 @@ fn session(rt: &Runtime<Monitor>, b: &Bridge) -> Result<(), String> {
         for id in rt.with(|p, _| std::mem::take(&mut p.fan_boosts)) {
             controller.boost(&id, Instant::now());
         }
+        for ids in rt.with(|p, _| std::mem::take(&mut p.resets)) {
+            history.reset(&ids, seconds(SystemTime::now()));
+        }
         let s = rt.with(|_, s| s.clone());
         let fan_config: &Map<String, Value> = &s.fan_control;
         let on = s.efficiency_mode != "off";
@@ -307,18 +329,24 @@ fn session(rt: &Runtime<Monitor>, b: &Bridge) -> Result<(), String> {
             efficiency = Some(on);
         }
 
-        // The GPU through LHM only if NVML cannot give the chosen sensor.
+        // The GPU through LHM every round only if NVML cannot give the chosen sensor.
         let gpu_by_nvml = nvml.is_some() && (s.gpu_sensor == "auto" || s.gpu_sensor == "GPU Core");
         let mut types: Vec<&str> = sensors::types("cpu").to_vec();
-        if !gpu_by_nvml {
+        for device in ["ram", "motherboard", "network"] {
+            types.extend(sensors::types(device));
+        }
+        if !gpu_by_nvml || gpu_read.is_none_or(|t| t.elapsed() >= GPU_EVERY) {
             types.extend(sensors::types("gpu"));
+        }
+        if storage_read.is_none_or(|t| t.elapsed() >= DRIVES_EVERY) {
+            types.extend(sensors::types("drive"));
         }
         if battery {
             types.extend(sensors::types("battery"));
         }
         // What the window shows is read too; "all" reads everything.
         let want = rt.with(|p, _| p.window_want.clone());
-        let for_window = matches!(want.view.as_str(), "list" | "fans");
+        let for_window = matches!(want.view.as_str(), "list" | "overview" | "fans" | "health");
         let command = match (for_window, want.types()) {
             (true, None) => json!({"cmd": "read"}),
             (true, Some(more)) => {
@@ -352,6 +380,25 @@ fn session(rt: &Runtime<Monitor>, b: &Bridge) -> Result<(), String> {
             complete = true;
         }
 
+        // Into the minimum, maximum and last hour: everything read – and, between two readings of the whole card,
+        // NVML's values under the ids LHM gave the same ones.
+        let unix = seconds(SystemTime::now());
+        history.record_reading(&reading.hardware, unix);
+        let fresh = |device: &str| reading.hardware.iter().any(|h| h.device == device && !h.sensors.is_empty());
+        if fresh("gpu") {
+            gpu_read = Some(Instant::now());
+            gpu_ids = card_ids(&reading.hardware);
+        } else if let Some(n) = &nvml {
+            for (kind, name, value) in n.values() {
+                if let Some(id) = gpu_ids.get(&(kind.to_string(), name.to_string())) {
+                    history.record(id, value, unix);
+                }
+            }
+        }
+        if fresh("drive") {
+            storage_read = Some(Instant::now());
+        }
+
         let cpu = reading.temperature("cpu", &sensors::priority(&s.cpu_sensor, &sensors::CPU_SENSORS));
         let gpu = if gpu_by_nvml { nvml.as_ref().and_then(Nvml::temperature) } else { reading.temperature("gpu", &sensors::priority(&s.gpu_sensor, &sensors::GPU_SENSORS)) };
         let has_gpu = gpu_by_nvml || reading.has_temperature("gpu");
@@ -374,6 +421,10 @@ fn session(rt: &Runtime<Monitor>, b: &Bridge) -> Result<(), String> {
         if let (Some((v, read_at)), true) = (&values, s.energy_logging) {
             plug_log.add(v.kwh, *read_at);
         }
+        if let Some((v, _)) = &values {
+            history.record(link::OWN_PLUG, v.watts, unix);
+        }
+        history.record(link::OWN_ESTIMATE, estimate, unix);
         if s.energy_logging {
             minutes.add(estimate, reading.cpu_power().unwrap_or(0.0) + gpu_power.unwrap_or(0.0), plug_view.watts, now, at);
         } else {
@@ -395,7 +446,7 @@ fn session(rt: &Runtime<Monitor>, b: &Bridge) -> Result<(), String> {
 
         // The window, if one is open: what it shows.
         if let Some(window) = rt.with(|p, _| p.window.clone()) {
-            if want.view == "health" && drives_read.is_none_or(|t| t.elapsed() >= HEALTH_EVERY) {
+            if matches!(want.view.as_str(), "health" | "overview") && drives_read.is_none_or(|t| t.elapsed() >= HEALTH_EVERY) {
                 drives = b.ask(json!({"cmd": "drives"})).ok();
                 drives_read = Some(Instant::now());
             }
@@ -409,6 +460,8 @@ fn session(rt: &Runtime<Monitor>, b: &Bridge) -> Result<(), String> {
                 cpu_hot_temp: s.cpu_hot_temp,
                 gpu_warn_temp: s.gpu_warn_temp,
                 gpu_hot_temp: s.gpu_hot_temp,
+                cpu_sensor: s.cpu_sensor.clone(),
+                gpu_sensor: s.gpu_sensor.clone(),
                 privacy_mode: s.privacy_mode,
                 window: s.window.clone(),
                 energy_logging: s.energy_logging,
@@ -443,20 +496,30 @@ fn session(rt: &Runtime<Monitor>, b: &Bridge) -> Result<(), String> {
                 })
                 .collect();
             let power_view = want.view == "power";
+            let hardware = for_window.then(|| {
+                let mut hw: Vec<Hardware> = reading.hardware.iter().filter(|h| shows(&want, &h.device)).cloned().collect();
+                history.attach(&mut hw);
+                hw
+            });
+            let wanted = rt.with(|p, _| p.history_wanted.clone());
+            let today = s.energy_logging.then(|| energy::totals_of(&energy.hours, s.plug.then_some(&plug_log.hours), &energy::today()).today);
             let state = link::State {
                 settings,
                 temps,
-                hardware: for_window.then(|| reading.hardware.clone()),
+                hardware,
                 answers: want.clone(),
                 loading: !complete,
                 present: present.clone(),
-                power: link::Power { estimate, cpu: reading.cpu_power(), gpu: gpu_power, battery: reading.battery_power(), plug: plug_watts, plug_name },
+                power: link::Power { estimate, cpu: reading.cpu_power(), gpu: gpu_power, battery: reading.battery_power(), plug: plug_watts, plug_name, today },
                 hours: power_view.then(|| energy.hours.clone()),
                 plug_hours: power_view.then(|| plug_log.hours.clone()),
                 minutes: power_view.then(|| minutes.estimate.clone()),
                 plug_minutes: power_view.then(|| minutes.plug.clone()),
                 fans,
-                drives: (want.view == "health").then(|| drives.clone()).flatten(),
+                drives: matches!(want.view.as_str(), "health" | "overview").then(|| drives.clone()).flatten(),
+                started: history.started,
+                history: wanted.iter().filter_map(|id| history.series(id, unix)).collect(),
+                own: own_values(history, estimate, plug_watts),
             };
             let _ = window.send(&ToWindow::State(Box::new(state)));
         }
@@ -480,6 +543,41 @@ fn session(rt: &Runtime<Monitor>, b: &Bridge) -> Result<(), String> {
     plug_log.save();
     minutes.save();
     result
+}
+
+/// Whether the window's view shows a device's values.
+fn shows(want: &link::Want, device: &str) -> bool {
+    match want.view.as_str() {
+        "fans" => device == "gpu" || device == "motherboard",
+        "health" => device == "drive",
+        _ => want.devices.as_ref().is_none_or(|d| d.iter().any(|x| x == device)),
+    }
+}
+
+/// The ids of the Nvidia card's values by (type, name) – for NVML's values (`Nvml::values`), which have no ids.
+fn card_ids(hardware: &[Hardware]) -> HashMap<(String, String), String> {
+    let mut ids = HashMap::new();
+    if let Some(card) = hardware.iter().find(|h| h.kind == "GpuNvidia" && h.parent.is_none()) {
+        for s in &card.sensors {
+            ids.entry((s.kind.clone(), s.name.clone())).or_insert_with(|| s.id.clone());
+        }
+    }
+    ids
+}
+
+/// The monitor's own values for the window, with their minimum and maximum: the estimate, and the plug's power while
+/// it is known.
+fn own_values(history: &History, estimate: f64, plug: Option<f64>) -> Vec<Sensor> {
+    let one = |id: &str, value: f64| {
+        let (min, max) = history.min_max(id).unzip();
+        let since = history.since(id).filter(|t| *t > history.started);
+        Sensor { id: id.to_string(), kind: "Power".into(), name: id.to_string(), value, control: None, min, max, since }
+    };
+    let mut out = vec![one(link::OWN_ESTIMATE, estimate)];
+    if let Some(w) = plug {
+        out.push(one(link::OWN_PLUG, w));
+    }
+    out
 }
 
 /// The traffic light of a temperature.

@@ -20,9 +20,10 @@ pub const ARGUMENT: &str = "--window";
 /// What the window shows right now – and so what the monitor reads for it.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
 pub struct Want {
-    /// "list" (values of `devices`), "power", "fans", "health", or "" (nothing: minimized, hardware data).
+    /// "list" (values of `devices`), "overview" (the tiles: values of `devices` and the drives' health), "power",
+    /// "fans", "health" (the drives' health and their values), or "" (nothing: minimized, hardware data).
     pub view: String,
-    /// For "list": the devices – `None` = all ("all" tab).
+    /// For "list" and "overview": the devices – `None` = all ("all" tab).
     #[serde(default)]
     pub devices: Option<Vec<String>>,
 }
@@ -31,8 +32,9 @@ impl Want {
     /// The LHM hardware types the monitor asks the bridge for; `None` = everything.
     pub fn types(&self) -> Option<Vec<&'static str>> {
         let devices: Vec<&str> = match self.view.as_str() {
-            "list" => self.devices.as_ref()?.iter().map(String::as_str).collect(),
+            "list" | "overview" => self.devices.as_ref()?.iter().map(String::as_str).collect(),
             "fans" => vec!["gpu", "motherboard"],
+            "health" => vec!["drive"],
             _ => vec![],
         };
         Some(devices.iter().flat_map(|d| crate::sensors::types(d).iter().copied()).collect())
@@ -60,7 +62,16 @@ pub enum ToMonitor {
     Privacy { on: bool },
     /// Size and position when the window closes: "WxH+X+Y" in pixels (the format of the Python version).
     Geometry { value: String },
+    /// The values whose last hour the window shows (sensor ids, `OWN_*`) – sent each round until it says otherwise.
+    History { ids: Vec<String> },
+    /// "Reset": the minimum and maximum of these values start again from now – all of them if `ids` is empty.
+    Reset { ids: Vec<String> },
 }
+
+/// Values of the monitor's own that have a minimum, maximum and history like the sensors: the power at the plug and
+/// the estimate.
+pub const OWN_PLUG: &str = "own/plug";
+pub const OWN_ESTIMATE: &str = "own/estimate";
 
 /// Monitor → window.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -81,6 +92,11 @@ pub struct Settings {
     pub cpu_hot_temp: u32,
     pub gpu_warn_temp: u32,
     pub gpu_hot_temp: u32,
+    /// The temperatures chosen for the taskbar ("auto" or a sensor name) – the overview shows the same.
+    #[serde(default)]
+    pub cpu_sensor: String,
+    #[serde(default)]
+    pub gpu_sensor: String,
     pub privacy_mode: bool,
     /// "WxH+X+Y" or "".
     pub window: String,
@@ -129,6 +145,9 @@ pub struct Power {
     /// Measured by the smart plug.
     pub plug: Option<f64>,
     pub plug_name: String,
+    /// Today so far in Wh: measured at the plug if there is one, else the estimate; `None` while logging is off.
+    #[serde(default)]
+    pub today: Option<f64>,
 }
 
 /// One round of the monitor, for the window.
@@ -155,6 +174,15 @@ pub struct State {
     #[serde(default)]
     pub plug_minutes: Option<crate::energy::Hours>,
     pub fans: Vec<Fan>,
-    /// The last drive health reading (the bridge's `drives` answer) – only while that tab is shown.
+    /// The last drive health reading (the bridge's `drives` answer) – only while the drives or the overview are shown.
     pub drives: Option<Value>,
+    /// When the monitor started (seconds since 1970): the minimum and maximum count from then until a reset.
+    #[serde(default)]
+    pub started: u64,
+    /// The last hour of the values the window asked for (`ToMonitor::History`).
+    #[serde(default)]
+    pub history: Vec<crate::history::Series>,
+    /// The monitor's own values (`OWN_PLUG`, `OWN_ESTIMATE`) with their minimum and maximum.
+    #[serde(default)]
+    pub own: Vec<crate::sensors::Sensor>,
 }

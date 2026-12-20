@@ -12,39 +12,16 @@
     "                     drive, network, battery, other; \"name\": \"Intel*\" only devices of that name; \"title\": own heading",
     "  a section:         {\"section\": \"section.fans\", \"values\": [...], \"one_row\": true}  – folds shut; one_row puts",
     "                     values of the same name into one row (Fan #1: speed, then the control as a bar)",
-    "  a tab of its own:  {\"title\": \"tab.power\", \"view\": \"power\"}  – power, fans, health, hardware_data, all",
-    "                     (\"all\": everything LibreHardwareMonitor finds, for looking up names)",
+    "  a tab of its own:  {\"title\": \"tab.power\", \"view\": \"power\"}  – overview, power, fans, health (the drives),",
+    "                     hardware_data, all (\"all\": everything LibreHardwareMonitor finds, for looking up names)",
+    "  a line below:      \"hint\": \"hint.fans_moved\", \"hint_tab\": \"tab.fans\"  – on a tab, a text with a link to a tab",
     "",
     "What a PC does not have is simply not shown; a tab whose devices the PC has none of is hidden.",
     "explanations: [sensor type, pattern, text id] – the text in the footer when the mouse is over a value; the first",
     "whose pattern (a regular expression) matches the whole name; {0}, {1} = what its brackets caught."
   ],
   "tabs": [
-    {"title": "tab.temperatures", "groups": [
-      {"device": "cpu", "values": [
-        {"sensor": "Core (Tctl/Tdie)"},
-        {"sensor": "CCD* (Tdie)"},
-        {"sensor": "CPU Package", "type": "Temperature"},
-        {"sensor": "Core Max", "type": "Temperature"}
-      ]},
-      {"device": "gpu", "values": [
-        {"sensor": "GPU Core", "type": "Temperature"},
-        {"sensor": "GPU Hot Spot"},
-        {"sensor": "GPU Memory Junction"},
-        {"section": "section.fans", "one_row": true, "values": [
-          {"sensor": "GPU Fan*", "type": "Fan"},
-          {"sensor": "GPU Fan*", "type": "Control"}
-        ]}
-      ]},
-      {"device": "motherboard", "values": [
-        {"section": "section.fans", "one_row": true, "values": [
-          {"sensor": "*Fan*", "type": "Fan"},
-          {"sensor": "*Pump*", "type": "Fan"},
-          {"sensor": "*Fan*", "type": "Control"},
-          {"sensor": "*Pump*", "type": "Control"}
-        ]}
-      ]}
-    ]},
+    {"title": "tab.overview", "view": "overview"},
     {"title": "tab.cpu", "groups": [
       {"device": "cpu", "values": [
         {"sensor": "CPU Total"},
@@ -84,11 +61,7 @@
         {"sensor": "GPU Memory Free"},
         {"sensor": "GPU Memory Total"},
         {"sensor": "GPU PCIe Rx"},
-        {"sensor": "GPU PCIe Tx"},
-        {"section": "section.fans", "one_row": true, "values": [
-          {"sensor": "GPU Fan*", "type": "Fan"},
-          {"sensor": "GPU Fan*", "type": "Control"}
-        ]}
+        {"sensor": "GPU PCIe Tx"}
       ]},
       {"device": "gpu", "name": "Intel*", "values": [
         {"sensor": "GPU Power", "type": "Power"},
@@ -98,7 +71,7 @@
         {"sensor": "D3D Shared Memory Free"},
         {"sensor": "D3D Shared Memory Total"}
       ]}
-    ]},
+    ], "hint": "hint.fans_moved", "hint_tab": "tab.fans"},
     {"title": "tab.ram", "groups": [
       {"device": "ram", "name": "Total Memory", "title": "title.memory", "values": [
         {"sensor": "Memory", "type": "Load", "text": "value.load"},
@@ -121,44 +94,17 @@
         {"sensor": "Motherboard"},
         {"sensor": "VRM"},
         {"sensor": "Auxiliary*"},
+        {"sensor": "Temperature #*", "type": "Temperature"},
         {"sensor": "Vcore"},
         {"sensor": "+12V"},
         {"sensor": "+5V"},
         {"sensor": "+3.3V"},
         {"sensor": "+3V Standby"},
         {"sensor": "+1.8V"},
-        {"sensor": "Chipset 1.05V"},
-        {"section": "section.fans", "one_row": true, "values": [
-          {"sensor": "*Fan*", "type": "Fan"},
-          {"sensor": "*Pump*", "type": "Fan"},
-          {"sensor": "*Fan*", "type": "Control"},
-          {"sensor": "*Pump*", "type": "Control"}
-        ]}
+        {"sensor": "Chipset 1.05V"}
       ]}
-    ]},
-    {"title": "tab.drives", "groups": [
-      {"device": "drive", "values": [
-        {"sensor": "Composite Temperature"},
-        {"sensor": "Temperature"},
-        {"sensor": "Temperature #*"},
-        {"sensor": "Warning Temperature"},
-        {"sensor": "Critical Temperature"},
-        {"sensor": "Used Space"},
-        {"sensor": "Free Space"},
-        {"sensor": "Total Space"},
-        {"sensor": "Read Rate"},
-        {"sensor": "Write Rate"},
-        {"sensor": "Total Activity"},
-        {"sensor": "Life"},
-        {"sensor": "Percentage Used"},
-        {"sensor": "Available Spare"},
-        {"sensor": "Available Spare Threshold"},
-        {"sensor": "Data Read"},
-        {"sensor": "Data Written"},
-        {"sensor": "Power On Count"},
-        {"sensor": "Power On Hours"}
-      ]}
-    ]},
+    ], "hint": "hint.fans_moved", "hint_tab": "tab.fans"},
+    {"title": "tab.drives", "view": "health"},
     {"title": "tab.network", "groups": [
       {"device": "network", "values": [
         {"sensor": "Download Speed"},
@@ -184,7 +130,6 @@
     ]},
     {"title": "tab.power", "view": "power"},
     {"title": "tab.fans", "view": "fans"},
-    {"title": "tab.health", "view": "health"},
     {"title": "tab.hardware_data", "view": "hardware_data"}
   ],
   "explanations": [
