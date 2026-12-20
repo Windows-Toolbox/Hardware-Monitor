@@ -507,7 +507,7 @@ fn running_report(s: &Settings, cpu: Option<f64>, gpu: Option<Option<f64>>, summ
     // The line in the order of the icons in the taskbar.
     let parts: Vec<String> = s.icon_order.iter().filter(|k| LIVE.contains(&k.as_str())).filter_map(|k| of(k).map(|(value, ..)| format!("{} {}", k.to_uppercase(), shown(value)))).collect();
     let live = if s.taskbar_temps {
-        LIVE.iter().filter_map(|k| of(k)).map(|(value, warn, hot, stripe)| Live { text: value.map_or("--".to_string(), |v| format!("{v:.0}")), state: level(value, warn, hot), stripe: Some(stripe) }).collect()
+        LIVE.iter().filter_map(|k| of(k)).map(|(value, warn, hot, stripe)| Live { text: value.map_or("--".to_string(), |v| format!("{v:.0}")), state: level(value, warn, hot), stripe: Some(stripe), ..Live::default() }).collect()
     } else {
         vec![]
     };
