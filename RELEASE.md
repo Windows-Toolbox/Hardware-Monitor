@@ -11,6 +11,30 @@ The monitor itself runs without admin rights.
 
 ## New in 1.0.3
 
+**After the update, press "Set up" once:** the bridge has the new icon, so Windows sees a new file – the page says
+"not set up" until then (admin rights once, as at the first time).
+
+- **An Overview tab** with a tile each for CPU, graphics card, motherboard, memory, drives and the smart plug.
+- **Minimum and maximum of every value**, counted since the monitor started – also while the window is closed. A
+  "Reset" in each tab; the one in the Overview resets all tabs.
+- **The last hour of every value:** a click on a row or a tile shows its curve. Kept only in memory, nothing is
+  written to the disk.
+- **GPU tab:** why the clock is held back right now, the power against the card's limit, and its PCIe link – with a
+  hint when the card runs with fewer lanes than it has or slower than it can under load (Nvidia cards).
+- **RAM tab:** the speed the memory runs at against what the modules are made for – does XMP work?
+- **Motherboard tab:** +12 V, +5 V, +3.3 V and +3V Standby green within ±5 %, yellow beyond. Boards that
+  LibreHardwareMonitor does not convert get +12 V and +5 V from a table in `detail_window.json` (first: MSI MAG
+  X570S Tomahawk); other temperatures are called "Temperature #1 …".
+- **Sections** in the CPU, GPU, RAM and motherboard tabs (load & clock, temperatures, power, …), some folded.
+- **Drives and drive health are one tab**; the whole tab scrolls, "All SMART values" unfolds right into view.
+- **Hardware data:** short additions behind the names – video memory, PCIe link, BIOS version and its age (with a
+  hint after 12 months), the memory's speed and XMP, SATA/NVMe speed, whether a network adapter is connected – in
+  the tab and in "Copy all models". All read without admin rights.
+- **A new icon:** a chip with a pulse.
+- **Fans:** a fixed value or a changed curve now counts at once (before, the hysteresis could hold the old value).
+- **The fans are always handed back and the logs saved**, however a session with the bridge ends; a bridge that
+  hangs is ended after 30 s and started again – the taskbar and the fans no longer freeze with it.
+- **Settings without the Toolbox:** the settings open in a window of their own when no Toolbox runs.
 - **The power logs survive a power cut:** a log is only put in place once it is really on the disk, so there is
   always a complete one. A log that still cannot be read is no longer overwritten – it is put aside as
   `….broken-<time>.json` and `log.txt` says so. One that is only locked for a moment is simply read again.
@@ -23,8 +47,7 @@ The monitor itself runs without admin rights.
 - **The monitor draws its tray icons itself**, with and without the Toolbox – so they stay where you dragged them
   instead of changing hands whenever the Toolbox starts or quits. Windows lists them as "Hardware Monitor". A click
   on a number opens the detail window; with "Temperatures in the taskbar" off it shows its own symbol. The menu has
-  "Set up …" while it is not set up, "Settings" (the Toolbox's page – the Toolbox is started for it if needed),
-  "Start with Windows" and "Check for updates".
+  "Set up …" while it is not set up, "Settings", "Start with Windows" and "Check for updates".
 - **The order of the two numbers is where you drag them** – the status line follows it. The setting "Icon order"
   is gone. After this update the numbers may stand the other way round once: drag them where you want them.
 - The numbers in the taskbar are drawn sharp in the size Windows shows them (Bahnschrift).
