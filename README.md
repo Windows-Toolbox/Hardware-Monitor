@@ -98,7 +98,7 @@ into a signed zip and publishes it as a GitHub release (the version from `Cargo.
 | `src/history.rs`, `src/chart.rs` | each value's minimum, maximum and last hour (in the monitor's memory), and its chart in the window |
 | `src/content.rs`, `detail_window.json` | which tab shows which values |
 | `src/overview_view.rs`, `src/power_view.rs`, `src/fan_view.rs`, `src/drive_view.rs`, `src/hardware_data.rs` | the tabs Overview, Power, Fans, Drives, Hardware data |
-| `assets/` | `i18n.json` (all texts), `icon.ico` |
+| `assets/`, `tools/make_icon.py` | `i18n.json` (all texts), `icon.ico` – drawn by `make_icon.py` (Pillow) |
 
 ## Checklist
 
