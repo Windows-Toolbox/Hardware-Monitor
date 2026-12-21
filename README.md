@@ -128,38 +128,37 @@ into a signed zip and publishes it as a GitHub release (the version from `Cargo.
   tiles, hover, Copy table), Fans (curve editor on real fans), Drive health, Hardware data (Overview / Details, Copy)
 - ✓ Fan curves and the window's place taken over from the Python version's `hardware_monitor.json` (2026-11-24,
   on the developer PC; the old file went at the next start)
-- ◐ Fans tab with groups (2026-11-24, seen in screenshots with the real fans, not clicked by hand): the switch
+- ✓ Fans tab with groups (2026-11-24, tried by hand 2026-12-21): the switch
   Graphics card | Motherboard | CPU, fan channels with their hover text, headers that do not turn folded away, names
   and "CPU fan" for headers (`fan_names`, `cpu_fans` in `settings.json`; the names also stand in the tab "All"; until 2026-12-20 the fans were in the list tabs too),
   several fans edited together (Ctrl / Shift+click, "select all"), "Boost" (5 s at 100 %, the monitor ends it)
-- ◐ The detail window in the compact look of the kit (2026-11-24, seen in screenshots): smaller text, tabs as text
+- ✓ The detail window in the compact look of the kit (2026-11-24, tried by hand 2026-12-21): smaller text, tabs as text
   with an underline, the fan groups as one switch, column headings in small capitals
-- ◐ Power tab, new (2026-11-24, seen in screenshots against a stand-in monitor with the old logs): stacked bars
+- ✓ Power tab, new (2026-11-24, tried by hand 2026-12-21): stacked bars
   (CPU + GPU measured, everything else at the plug, the rest of the PC estimated where the plug did not measure),
   the running bar with "expected" dashed, the average line, kWh | money, the line of the last 2 minutes, the month's
   forecast; the setting "Chart" bars | lines on the page; logs of version 2 (old ones discarded); the view
   "60 minutes" per minute in W (the last hour is saved once a minute and outlasts a restart); with lines, the running period's
   point stands where it is expected to end (dashed) – too early in it, it is left out, so a new hour does not pull
   the lines down
-- ◐ 2026-12-12, covered by tests, not tried in the running program yet: **Test** while the monitor runs goes over its
+- ✓ 2026-12-12, tried by hand 2026-12-21: **Test** while the monitor runs goes over its
   connection (before, it always failed and held up the taskbar and the fans for 15 s); the smart plug is read on a
   thread of its own, so one that does not answer holds up nothing (to try: pull it or its Wi-Fi for a minute)
-- ◐ Overview, minimum / maximum and history (2026-12-20, seen in screenshots against a stand-in monitor with the
-  developer PC's values; the monitor's side only by unit tests): the tab "Temperatures" became "Overview" (a tile
+- ✓ Overview, minimum / maximum and history (2026-12-20, tried by hand 2026-12-21): the tab "Temperatures" became "Overview" (a tile
   per device, a click shows its last hour); every list tab has the columns now / Min / Max since the monitor started,
   "Reset" per tab (in the overview: all tabs) and a click on a row shows its last hour below it; the fans stand only
   in the tab "Fans"; "Drives" and "Drive health" are one tab (the values of right now, the SMART table folded away);
   in the background the monitor reads the cheap values each round, the card's main values through NVML, the whole
   card every 30 s and the drives every minute
-- ◐ Tabs as in the board, part 2 (2026-12-20, covered by tests, tried on the developer PC only through tests and
-  the running program's start): CPU, GPU, RAM and Motherboard in sections with their own names (some folded at the
+- ✓ Tabs as in the board, part 2 (2026-12-20, tried by hand 2026-12-21): CPU, GPU, RAM and Motherboard in sections with their own names (some folded at the
   start, the number of values beside each heading); the GPU tab's box (clock limited by …, power limit, PCIe link),
   the RAM tab's box (speed now against the modules' rating – XMP works or not; the rating from the part number of
   G.Skill, Corsair, Kingston, Crucial Ballistix, TeamGroup, ADATA), the voltages' colours and the conversion of
   +12 V/+5 V on the MS-7D54; in "Hardware data" the additions in the overview and its copy (video memory and PCIe
   link, BIOS version and date, the memory in total and its speed, the drives' link, the network's connection) and
   as fields of their own (BIOS age with a hint from 12 months, the drives' health from the monitor)
-- ◐ Tabs as in the board, part 3 (2026-12-20, covered by tests, not tried on real fans yet): in the tab "Fans" a
+- ◐ Tabs as in the board, part 3 (2026-12-20, tried by hand on the real fans 2026-12-21; open: two headers do not
+  take their settings yet – probably because of the pump, left for later): in the tab "Fans" a
   header can be marked as **Pump** (`pumps` in `settings.json`): controlled it never runs below 60 %, "Check" leaves
   it out, and when a pump that turned reads 0 rpm three times in a row the page says so in red, the tab shows it red
   and a message comes once. **Check** (one header) and **Check all** run headers 5 s at 100 % and 5 s at 40 %,
