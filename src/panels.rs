@@ -1,7 +1,8 @@
 //! The boxes above the values of some tabs (`"box"` in `detail_window.json`): in the GPU tab why the clock is held
 //! back, how much of its power limit the card uses and its PCIe link (from the Nvidia driver, `nvml.rs`); in the RAM
 //! tab the speed of the memory against what its modules are made for – does XMP work? (WMI, `hardware_data.rs`); in
-//! the motherboard tab what the colours of the voltages mean.
+//! the motherboard tab what the colours of the voltages mean; in the CPU tab a Ryzen's PPT, TDC and EDC against their
+//! limits (from its SMU, `ryzen.rs`).
 
 use eframe::egui::{self, Color32, RichText, Sense};
 use kit::t;
@@ -12,6 +13,7 @@ use crate::drive_view::grouped;
 use crate::energy::num;
 use crate::hardware_data::Speed;
 use crate::nvml::{Facts, Limit, pcie_gen};
+use crate::ryzen::{self, Limits};
 use crate::window::ViewOut;
 
 /// From this share of its power limit on, the card's bar is yellow: it draws about all it may.
@@ -107,10 +109,7 @@ pub fn gpu(ui: &mut egui::Ui, f: &Facts, out: &mut ViewOut) {
             if let Some((text, pct)) = &power {
                 let ui = &mut cols[0];
                 egui::Sides::new().show(ui, |ui| ui.label(t!("gpu.power_limit")), |ui| ui.label(RichText::new(text).strong()));
-                let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 6.0), Sense::hover());
-                ui.painter().rect_filled(rect, 3.0, ui.visuals().extreme_bg_color);
-                let filled = egui::Rect::from_min_size(rect.min, egui::vec2(rect.width() * (pct.clamp(0.0, 100.0) / 100.0) as f32, rect.height()));
-                ui.painter().rect_filled(filled, 3.0, if *pct >= NEAR_LIMIT { ui::warn(ui) } else { ui::accent(ui) });
+                bar(ui, *pct);
             }
             if let Some((value, below, level)) = &link {
                 let ui = &mut cols[1];
@@ -126,6 +125,49 @@ pub fn gpu(ui: &mut egui::Ui, f: &Facts, out: &mut ViewOut) {
     });
     if shown.response.contains_pointer() {
         out.footer = Some(t!("gpu.box.help"));
+    }
+    ui.add_space(2.0);
+}
+
+/// A bar of `pct` % (of 100), yellow from `NEAR_LIMIT` on.
+fn bar(ui: &mut egui::Ui, pct: f64) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 6.0), Sense::hover());
+    ui.painter().rect_filled(rect, 3.0, ui.visuals().extreme_bg_color);
+    let filled = egui::Rect::from_min_size(rect.min, egui::vec2(rect.width() * (pct.clamp(0.0, 100.0) / 100.0) as f32, rect.height()));
+    ui.painter().rect_filled(filled, 3.0, if pct >= NEAR_LIMIT { ui::warn(ui) } else { ui::accent(ui) });
+}
+
+/// One limit as the CPU tab shows it: "60 / 142 W · 43 %", or only the value when the BIOS gives no limit.
+pub fn limit_text(l: &ryzen::Limit, unit: &str) -> String {
+    match (l.limit, l.pct()) {
+        (Some(limit), Some(pct)) => format!("{} / {} {unit} · {} %", num(l.value, 0), num(limit, 0), num(pct, 0)),
+        _ => format!("{} {unit}", num(l.value, 0)),
+    }
+}
+
+/// The CPU tab's box: PPT, TDC and EDC against their limits – the one closest to its limit holds the clock back.
+pub fn ryzen(ui: &mut egui::Ui, l: &Limits, out: &mut ViewOut) {
+    ui.add_space(6.0);
+    let shown = frame(ui).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        if let Some((which, pct)) = l.closest() {
+            let name = t!(&format!("ryzen.{which}"));
+            let level = if pct >= NEAR_LIMIT { Level::Warn } else { Level::Good };
+            line(ui, &[(format!("{} ", t!("ryzen.closest")), None), (format!("{name} · {} %", num(pct, 0)), Some(color(ui, level)))]);
+            small(ui, &if pct >= NEAR_LIMIT { t!("ryzen.at_limit", name = name) } else { t!("ryzen.below") });
+            ui.add_space(6.0);
+        }
+        for (key, limit, unit) in [("ppt", &l.ppt, "W"), ("tdc", &l.tdc, "A"), ("edc", &l.edc, "A")] {
+            // Narrow: the name is cut short, the value stays whole.
+            egui::Sides::new().shrink_left().truncate().show(ui, |ui| ui.label(t!(&format!("ryzen.{key}.long"))), |ui| ui.label(RichText::new(limit_text(limit, unit)).strong()));
+            if let Some(pct) = limit.pct() {
+                bar(ui, pct);
+            }
+            ui.add_space(2.0);
+        }
+    });
+    if shown.response.contains_pointer() {
+        out.footer = Some(t!("ryzen.help"));
     }
     ui.add_space(2.0);
 }
@@ -195,6 +237,9 @@ mod tests {
     fn the_link_and_the_limit_in_words() {
         kit::texts!();
         kit::i18n::set_language("en");
+        let r = ryzen::Limit { value: 60.4, limit: Some(142.0) };
+        assert_eq!(limit_text(&r, "W"), "60 / 142 W · 43 %");
+        assert_eq!(limit_text(&ryzen::Limit { value: 60.4, limit: None }, "W"), "60 W");
         let f = Facts { link: Some((4, 8)), link_max: Some((4, 8)), card_gen: Some(4), power: Some(163.4), limit: Some(165.0), ..Default::default() };
         assert_eq!(pcie(&f), Some(("4.0 x8".into(), "The card can do 4.0 x8 – full link. When idle it shifts down, that is normal.".into(), None)));
         assert_eq!(power(&f), Some(("163 / 165 W · 99 %".into(), 163.4 / 165.0 * 100.0)));

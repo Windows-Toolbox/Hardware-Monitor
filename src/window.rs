@@ -467,6 +467,11 @@ impl eframe::App for App {
                             self.ensure_hw(&ctx);
                             crate::panels::ram(ui, self.hw.as_ref().and_then(|h| h.speed.as_ref()), self.hw.is_none(), &mut out);
                         }
+                        Some("ryzen") => {
+                            if let Some(l) = &state.ryzen {
+                                crate::panels::ryzen(ui, l, &mut out);
+                            }
+                        }
                         Some("voltages") => {
                             if rows.iter().any(|r| matches!(&r.kind, RowKind::Value { sensor, .. } if content::voltage_level(sensor).is_some())) {
                                 crate::panels::voltages(ui, &mut out);
@@ -590,6 +595,8 @@ pub fn fmt_value(kind: &str, value: f64) -> String {
                 "SmallData" => (0, "MB"),
                 "Timing" => (1, "ns"),
                 "Noise" => (0, "dBA"),
+                // The game's frames per second (the overview's FPS tile).
+                "Fps" => (0, "FPS"),
                 "Conductivity" => (0, "µS/cm"),
                 "Factor" => (2, ""),
                 _ => (1, ""),

@@ -3050,5 +3050,69 @@
   "hw.value.health_life": {
     "de": "{status} · {life} % Lebensdauer übrig",
     "en": "{status} · {life} % life left"
+  },
+  "page.fps": {
+    "de": "FPS in der Übersicht",
+    "en": "FPS in the overview"
+  },
+  "page.fps.text": {
+    "de": "Zeigt in der Übersicht eine Kachel mit den Bildern pro Sekunde des Spiels, das gerade läuft – im Fenster, randlos oder im Vollbild. Als Spiel gilt ein Programm, das Bilder an Windows übergibt und die Grafikkarte stark nutzt (Browser und Windows selbst nie). Die Brücke liest dafür mit, wann Programme ein Bild übergeben (ETW, wie PresentMon). Ins Spiel wird nichts eingeschleust, es gibt keine Einblendung. Das läuft nur, solange die Übersicht offen ist. Gezählt werden die Bilder, die das Spiel abschickt – ohne V-Sync können das mehr sein, als der Bildschirm zeigt.",
+    "en": "Shows a tile in the overview with the frames per second of the game running now – in a window, borderless or in fullscreen. A game is a program that hands frames to Windows and keeps the graphics card busy (browsers and Windows itself never). For it the bridge follows when programs hand over a frame (ETW, like PresentMon). Nothing goes into the game, there is no overlay. It runs only while the overview is open. Counted are the frames the game sends – without V-Sync that can be more than the screen shows."
+  },
+  "page.fps.switch": {
+    "de": "FPS-Kachel zeigen",
+    "en": "Show the FPS tile"
+  },
+  "ov.fps": {
+    "de": "FPS · {name}",
+    "en": "FPS · {name}"
+  },
+  "ov.fps.unknown": {
+    "de": "Spiel",
+    "en": "game"
+  },
+  "ov.fps.line": {
+    "de": "{ms} ms pro Bild",
+    "en": "{ms} ms per frame"
+  },
+  "ryzen.closest": {
+    "de": "Am nächsten an seiner Grenze:",
+    "en": "Closest to its limit:"
+  },
+  "ryzen.ppt": {
+    "de": "PPT",
+    "en": "PPT"
+  },
+  "ryzen.tdc": {
+    "de": "TDC",
+    "en": "TDC"
+  },
+  "ryzen.edc": {
+    "de": "EDC",
+    "en": "EDC"
+  },
+  "ryzen.ppt.long": {
+    "de": "PPT · Leistung des Sockels",
+    "en": "PPT · socket power"
+  },
+  "ryzen.tdc.long": {
+    "de": "TDC · Dauerstrom",
+    "en": "TDC · sustained current"
+  },
+  "ryzen.edc.long": {
+    "de": "EDC · Spitzenstrom (errechnet)",
+    "en": "EDC · peak current (calculated)"
+  },
+  "ryzen.at_limit": {
+    "de": "{name} ist an der Grenze – deshalb taktet die CPU nicht höher.",
+    "en": "{name} is at its limit – that is why the CPU does not clock higher."
+  },
+  "ryzen.below": {
+    "de": "Keine dieser Grenzen ist erreicht – sie bremsen den Takt gerade nicht.",
+    "en": "None of these limits is reached – they do not hold the clock back now."
+  },
+  "ryzen.help": {
+    "de": "Aus der PM-Tabelle der CPU (SMU), alle 2 s und nur, solange dieser Tab offen ist. PPT = Leistung des ganzen Sockels, TDC = Strom, den die Spannungswandler dauerhaft liefern dürfen, EDC = Spitzenstrom (aus dem Rohwert und der Auslastung der Kerne errechnet, wie ryzen_monitor es tut). Erreicht eine davon ihre Grenze, taktet die CPU nicht höher.",
+    "en": "From the CPU's PM table (SMU), every 2 s and only while this tab is open. PPT = power of the whole socket, TDC = current the voltage regulators may give for long, EDC = peak current (worked out from the raw value and how busy the cores are, as ryzen_monitor does). When one reaches its limit, the CPU clocks no higher."
   }
 }

@@ -21,6 +21,7 @@ mod drive_view;
 mod energy;
 mod fan_view;
 mod fans;
+mod fps;
 mod hardware_data;
 mod history;
 mod link;
@@ -31,6 +32,7 @@ mod panels;
 mod plug;
 mod power_view;
 mod probe;
+mod ryzen;
 mod sensors;
 mod window;
 
@@ -89,6 +91,8 @@ pub struct Settings {
     pub taskbar_temps: bool,
     /// Read a smart plug's measured power.
     pub plug: bool,
+    /// The FPS of the game as a tile in the overview (an ETW session in the bridge while the overview is shown).
+    pub fps: bool,
     /// "" = found by itself on the home network.
     pub plug_address: String,
     /// "" = the name from its serial number.
@@ -127,6 +131,7 @@ impl Default for Settings {
             power_chart: "bars".into(),
             taskbar_temps: false,
             plug: false,
+            fps: false,
             plug_address: String::new(),
             plug_name: String::new(),
             fan_control: Map::new(),
@@ -438,6 +443,10 @@ impl Program for Monitor {
             p.slider(t!("page.cpu_red"), "cpu_hot_temp", (s.cpu_warn_temp.max(40) + 1) as f64, 110.0, 1.0, "°C");
             p.slider(t!("page.gpu_yellow"), "gpu_warn_temp", 40.0, (s.gpu_hot_temp.min(101) - 1) as f64, 1.0, "°C");
             p.slider(t!("page.gpu_red"), "gpu_hot_temp", (s.gpu_warn_temp.max(40) + 1) as f64, 110.0, 1.0, "°C");
+        });
+        p.section(t!("page.fps"), |p| {
+            p.text(t!("page.fps.text"));
+            p.switch(t!("page.fps.switch"), "fps");
         });
         p.section(t!("page.privacy"), |p| {
             p.text(t!("page.privacy.text"));

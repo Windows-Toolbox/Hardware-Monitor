@@ -12,7 +12,15 @@
 //   {"cmd":"set_fan","ids":["/…/control/0"],"pct":50}   take the fans of these Control sensors over
 //   {"cmd":"release","ids":[…]}                    hand them back to the board / graphics card
 //   {"cmd":"drives"}                               drive health through DiskInfoToolkit (the library LHM uses)
-// Every answer has "type": "ok", "values", "drives" or "error" (with "message").
+//   {"cmd":"pm_table"}                             the Ryzen SMU's PM table (limits and values of PPT, TDC, EDC …):
+//                                                   asks the SMU to copy it to RAM (message 0x05), reads it, gives
+//                                                   its version and the numbers – what they mean is worked out in
+//                                                   ryzen.rs. Only AMD Ryzen; the monitor asks only while the CPU tab
+//                                                   is shown.
+//   {"cmd":"fps","on":true}                        the frames each process presented per second, through an ETW
+//                                                   session (like PresentMon, nothing goes into the games); started
+//                                                   on the first one, `"on":false` ends it again
+// Every answer has "type": "ok", "values", "drives", "pm_table", "fps" or "error" (with "message").
 //
 // `LhmBridge.exe --hardware-data` is something else: no pipe, no LHM, no admin rights – the fixed data of the
 // hardware from WMI (manufacturer, model, IDs, serial numbers, drivers) and DXCore (integrated GPU or a card) as one
@@ -25,6 +33,7 @@
 // Built by build.ps1 with the csc.exe that is part of Windows (.NET Framework 4, C# 5).
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.IO.Pipes;
 using System.Management;
@@ -62,6 +71,8 @@ static class Bridge
         string name = Pipe;
         int at = Array.IndexOf(args, "--pipe");
         if (at >= 0 && at + 1 < args.Length) name = args[at + 1];
+        // An FPS session left behind by a bridge that crashed would go on collecting.
+        Fps.StopLeftOver();
         return Serve(name);
     }
 
@@ -107,6 +118,8 @@ class Session
 
     Computer pc;
     volatile bool opening;
+    readonly PmTable pmTable = new PmTable();
+    readonly Fps fps = new Fps();
     readonly HashSet<string> taken = new HashSet<string>();
     readonly object fans = new object();
 
@@ -132,6 +145,8 @@ class Session
             case "set_fan": return Json.Serialize(SetFan(Strings(command, "ids"), Convert.ToSingle(command["pct"])));
             case "release": return Json.Serialize(Release(Strings(command, "ids")));
             case "drives": return Json.Serialize(Drives.Read());
+            case "pm_table": return Json.Serialize(pc == null ? Error("not open") : pmTable.Read(pc));
+            case "fps": return Json.Serialize(command.ContainsKey("on") && Convert.ToBoolean(command["on"]) ? fps.Read() : fps.Stop());
             default: return Json.Serialize(Error("unknown command: " + cmd));
         }
     }
@@ -265,6 +280,8 @@ class Session
     // The connection is gone: every fan back, then LHM closed (that also hands back what is left).
     public void Close()
     {
+        try { fps.Stop(); } catch (Exception) { }
+        try { pmTable.Close(); } catch (Exception) { }
         if (pc == null) return;
         try
         {
@@ -280,6 +297,405 @@ class Session
             pc.Close();
             pc = null;
         }
+    }
+}
+
+// The Ryzen SMU's PM table through the PawnIO module LHM brings along (`LibreHardwareMonitor.PawnIo.RyzenSmu`, public
+// in LHM 0.9.6) – no driver of our own. LHM itself reads the table only for the versions it has a layout for (on a
+// 5800X3D, version 0x380905, it does not), so this asks for it itself: once the version and the address (SMU messages
+// 0x08 and 0x06, which LHM sends at its start too), then on each command "copy the table to RAM" (0x05) and a read of
+// that RAM page. 0x05 changes no setting; Ryzen Master, HWiNFO and ZenTimings send it all the time. The module takes
+// the PCI mutex (Global\Access_PCI) that LHM, HWiNFO and others share for each message.
+class PmTable
+{
+    // Floats handed on: 600 (2400 bytes) cover every Zen 2/3 table (the largest, 0x380805, has 0x8F0 bytes).
+    const int Qwords = 300;
+    // The start of an error that may go away by itself (the monitor asks again; ryzen.rs `BUSY`).
+    const string Busy = "busy: ";
+
+    LibreHardwareMonitor.PawnIo.RyzenSmu smu;
+    uint version;
+    string failed;
+
+    public Dictionary<string, object> Read(Computer pc)
+    {
+        if (failed != null) return Session.Error(failed);
+        if (smu == null)
+        {
+            bool ryzen = false;
+            foreach (var hw in pc.Hardware)
+                if (hw.HardwareType == HardwareType.Cpu && hw.Identifier.ToString().StartsWith("/amdcpu/")) ryzen = true;
+            if (!ryzen) { failed = "no AMD processor"; return Session.Error(failed); }
+            try
+            {
+                smu = new LibreHardwareMonitor.PawnIo.RyzenSmu();
+                uint tableBase;
+                smu.ResolvePmTable(out version, out tableBase);
+                // The module answers with zeros when it cannot (an older Ryzen, a newer one it does not know).
+                if (version == 0 || tableBase == 0) failed = "the SMU gave no PM table";
+            }
+            catch (TimeoutException ex)
+            {
+                // Another program held the PCI mutex for 5 s: tried again on the next command.
+                Close();
+                return Session.Error(Busy + ex.Message);
+            }
+            catch (Exception ex)
+            {
+                failed = "PawnIO RyzenSMU: " + ex.Message;
+            }
+            if (failed != null)
+            {
+                Close();
+                return Session.Error(failed);
+            }
+        }
+        float[] table;
+        try
+        {
+            table = Fetch();
+            // The first "copy" after the PC started is often refused by the SMU (ZenStates-Core says so too, HWiNFO
+            // sends it again) – the table in RAM is then still empty. A second one a moment later works.
+            if (Empty(table))
+            {
+                Thread.Sleep(10);
+                table = Fetch();
+            }
+        }
+        catch (TimeoutException ex)
+        {
+            return Session.Error(Busy + ex.Message);
+        }
+        var values = new List<object>(table.Length);
+        foreach (float f in table) values.Add(float.IsNaN(f) || float.IsInfinity(f) ? 0f : f);
+        return new Dictionary<string, object> { { "type", "pm_table" }, { "version", version }, { "values", values } };
+    }
+
+    float[] Fetch()
+    {
+        smu.UpdatePmTable();
+        long[] read = smu.ReadPmTable(Qwords);
+        var table = new float[read.Length * 2];
+        Buffer.BlockCopy(read, 0, table, 0, read.Length * 8);
+        return table;
+    }
+
+    static bool Empty(float[] table)
+    {
+        for (int i = 0; i < Math.Min(16, table.Length); i++)
+            if (table[i] != 0) return false;
+        return true;
+    }
+
+    public void Close()
+    {
+        if (smu != null) smu.Close();
+        smu = null;
+    }
+}
+
+// Frames per second like PresentMon, but only the number: a real-time ETW session on the events a program sends when
+// it presents a frame – DXGI (DirectX 10–12) and Direct3D 9 at the end of Present, the graphics kernel (DxgKrnl) for
+// everything else (Vulkan, OpenGL). Nothing goes into the games, so no anti-cheat sees anything of it. Per process
+// the times of the last 2 seconds are kept; a process that presents through DXGI or D3D9 is counted by those
+// events only (its frames reach the kernel too). Which process is the game decides the monitor.
+//
+// The structures are written into raw memory at their offsets for 64 bits (the bridge runs as a 64-bit process on
+// 64-bit Windows; on 32-bit it refuses).
+class Fps
+{
+    const string Name = "WindowsToolbox-FPS";
+    static readonly Guid Dxgi = new Guid("CA11C036-0102-4A2D-A6AD-F03CFED5D3C9");
+    static readonly Guid D3d9 = new Guid("783ACA0A-790E-4D7F-8451-AA850511C6B9");
+    static readonly Guid DxgKrnl = new Guid("802EC45A-1E99-4B83-9920-87C98277BA9D");
+    // Present_Stop of DXGI (43) and D3D9 (2). Of DxgKrnl: Flip_Info (168, a flip in exclusive fullscreen), PresentHistory_Start
+    // (171) and PresentHistoryDetailed_Start (215, the same on newer Windows) – PresentMon counts these too. Each has its
+    // own times, and the busiest counts: a frame may come as more than one of them.
+    const ushort DxgiPresentStop = 43, D3d9PresentStop = 2;
+    static readonly ushort[] KernelEvents = { 168, 171, 215 };
+    // Success codes that mean "nothing was shown" (the window is hidden): not a frame.
+    const uint DxgiOccluded = 0x087A0001, D3dOccluded = 0x08760868;
+
+    // One buffer for all processors: the events come in the order they happened (with one buffer per processor a game
+    // thread that moves between them would deliver its frames out of order).
+    const uint WnodeFlagTracedGuid = 0x00020000, RealTimeMode = 0x100, NoPerProcessorBuffering = 0x10000000, ControlStop = 1;
+    const uint ProcessTraceRealTime = 0x100, ProcessTraceRawTimestamp = 0x1000, ProcessTraceEventRecord = 0x10000000;
+    const int PropertiesSize = 120 + 2 * 64;
+
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode)]
+    static extern uint StartTraceW(out ulong handle, string name, IntPtr properties);
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode)]
+    static extern uint ControlTraceW(ulong handle, string name, IntPtr properties, uint code);
+    [DllImport("advapi32.dll")]
+    static extern uint EnableTraceEx2(ulong handle, ref Guid provider, uint control, byte level, ulong any, ulong all, uint timeout, IntPtr parameters);
+    [DllImport("advapi32.dll", SetLastError = true)]
+    static extern ulong OpenTraceW(IntPtr logfile);
+    [DllImport("advapi32.dll")]
+    static extern uint ProcessTrace(ulong[] handles, uint count, IntPtr start, IntPtr end);
+    [DllImport("advapi32.dll")]
+    static extern uint CloseTrace(ulong handle);
+
+    [UnmanagedFunctionPointer(CallingConvention.Winapi)]
+    delegate void RecordCallback(IntPtr record);
+
+    // The times of one kind of event of one process (QPC ticks), not relying on their order.
+    class Times
+    {
+        public readonly List<long> List = new List<long>();
+        public long Newest;
+
+        public void Add(long t)
+        {
+            List.Add(t);
+            if (t > Newest) Newest = t;
+            // Kept short between two readings (a reading trims it to 2 s anyway).
+            if (List.Count > 4096) Trim();
+        }
+
+        public void Trim()
+        {
+            long from = Newest - 2 * Second;
+            List.RemoveAll(t => t < from);
+        }
+    }
+
+    class Frames
+    {
+        public readonly Times Runtime = new Times();
+        public readonly Times[] Kernel = { new Times(), new Times(), new Times() };
+    }
+
+    // Kept here, not only in unmanaged memory: the garbage collector must not take the delegate away.
+    static RecordCallback callback;
+    static readonly object gate = new object();
+    static readonly Dictionary<int, Frames> frames = new Dictionary<int, Frames>();
+    static readonly long Second = Stopwatch.Frequency;
+
+    ulong session, trace;
+    IntPtr logfile, loggerName;
+    Thread consumer;
+    volatile uint consumerResult;
+    string failed;
+    // Process names by id – looked up once, outside the lock the events wait for.
+    readonly Dictionary<int, string> names = new Dictionary<int, string>();
+
+    static IntPtr Properties()
+    {
+        IntPtr p = Marshal.AllocHGlobal(PropertiesSize);
+        for (int i = 0; i < PropertiesSize; i++) Marshal.WriteByte(p, i, 0);
+        Marshal.WriteInt32(p, 0, PropertiesSize);        // Wnode.BufferSize
+        Marshal.WriteInt32(p, 40, 1);                    // Wnode.ClientContext: QueryPerformanceCounter
+        Marshal.WriteInt32(p, 44, (int)WnodeFlagTracedGuid);
+        Marshal.WriteInt32(p, 48, 16);                   // BufferSize in KB
+        Marshal.WriteInt32(p, 52, 4);                    // MinimumBuffers
+        Marshal.WriteInt32(p, 56, 16);                   // MaximumBuffers
+        Marshal.WriteInt32(p, 64, (int)(RealTimeMode | NoPerProcessorBuffering)); // LogFileMode
+        Marshal.WriteInt32(p, 68, 1);                    // FlushTimer: 1 s
+        Marshal.WriteInt32(p, 116, 120);                 // LoggerNameOffset
+        return p;
+    }
+
+    // Ends a session of our name, ours or one left behind.
+    public static void StopLeftOver()
+    {
+        IntPtr p = Properties();
+        try { ControlTraceW(0, Name, p, ControlStop); }
+        catch (Exception) { }
+        finally { Marshal.FreeHGlobal(p); }
+    }
+
+    // Started if needed; the frames per second of each process that presented in the last seconds.
+    public Dictionary<string, object> Read()
+    {
+        // The session was ended from outside, or ProcessTrace gave up: started again on a later command.
+        if (consumer != null && !consumer.IsAlive)
+        {
+            string why = "the FPS session ended (ProcessTrace: " + consumerResult + ")";
+            Stop();
+            return Session.Error(why);
+        }
+        if (session == 0 && failed == null) Start();
+        if (failed != null)
+        {
+            string why = failed;
+            // Tried again on the next command (a game's anti-cheat may have refused it for a while).
+            failed = null;
+            return Session.Error(why);
+        }
+        var counted = new List<KeyValuePair<int, double>>();
+        long now = Stopwatch.GetTimestamp();
+        lock (gate)
+        {
+            var gone = new List<int>();
+            foreach (var pair in frames)
+            {
+                // DXGI/D3D9 if the process presents that way, else the busiest of the kernel's events.
+                Times times = pair.Value.Runtime;
+                if (times.List.Count == 0)
+                    foreach (Times k in pair.Value.Kernel)
+                        if (k.List.Count > times.List.Count) times = k;
+                // Nothing for 3 s (the events come once a second): the game ended or waits.
+                if (times.List.Count == 0 || now - times.Newest > 3 * Second) { gone.Add(pair.Key); continue; }
+                times.Trim();
+                if (times.List.Count < 2) continue;
+                long oldest = long.MaxValue;
+                foreach (long t in times.List) oldest = Math.Min(oldest, t);
+                double seconds = (double)(times.Newest - oldest) / Second;
+                if (seconds <= 0) continue;
+                counted.Add(new KeyValuePair<int, double>(pair.Key, Math.Round((times.List.Count - 1) / seconds, 1)));
+            }
+            foreach (int pid in gone) frames.Remove(pid);
+        }
+        var list = new List<object>();
+        var seen = new HashSet<int>();
+        foreach (var c in counted)
+        {
+            string name;
+            if (!names.TryGetValue(c.Key, out name)) names[c.Key] = name = ProcessName(c.Key);
+            seen.Add(c.Key);
+            list.Add(new Dictionary<string, object> { { "pid", c.Key }, { "fps", c.Value }, { "name", name } });
+        }
+        foreach (int pid in new List<int>(names.Keys))
+            if (!seen.Contains(pid)) names.Remove(pid);
+        return new Dictionary<string, object> { { "type", "fps" }, { "processes", list } };
+    }
+
+    static string ProcessName(int pid)
+    {
+        try { using (var p = Process.GetProcessById(pid)) return p.ProcessName + ".exe"; }
+        catch (Exception) { return null; }
+    }
+
+    void Start()
+    {
+        if (IntPtr.Size != 8) { failed = "FPS need the 64-bit bridge"; return; }
+        StopLeftOver();
+        IntPtr p = Properties();
+        try
+        {
+            uint error = StartTraceW(out session, Name, p);
+            if (error != 0) { session = 0; failed = "StartTrace: error " + error; return; }
+            // The session's own GUID, for EnableTraceEx2.
+            byte[] guid = new byte[16];
+            Marshal.Copy(new IntPtr(p.ToInt64() + 24), guid, 0, 16);
+            var source = new Guid(guid);
+            error = Enable(session, Dxgi, 0x8000000000000002UL, new[] { DxgiPresentStop }, source);
+            if (error == 0) error = Enable(session, D3d9, 0x8000000000000002UL, new[] { D3d9PresentStop }, source);
+            if (error == 0) error = Enable(session, DxgKrnl, 0x8000001UL, KernelEvents, source);
+            if (error != 0) { failed = "EnableTraceEx2: error " + error; Stop(); return; }
+        }
+        finally { Marshal.FreeHGlobal(p); }
+
+        callback = OnRecord;
+        loggerName = Marshal.StringToHGlobalUni(Name);
+        logfile = Marshal.AllocHGlobal(448);
+        for (int i = 0; i < 448; i++) Marshal.WriteByte(logfile, i, 0);
+        Marshal.WriteIntPtr(logfile, 8, loggerName);
+        Marshal.WriteInt32(logfile, 28, (int)(ProcessTraceRealTime | ProcessTraceRawTimestamp | ProcessTraceEventRecord));
+        Marshal.WriteIntPtr(logfile, 424, Marshal.GetFunctionPointerForDelegate(callback));
+        trace = OpenTraceW(logfile);
+        if (trace == ulong.MaxValue) { trace = 0; failed = "OpenTrace: error " + Marshal.GetLastWin32Error(); Stop(); return; }
+        ulong handle = trace;
+        // ProcessTrace blocks until the session ends.
+        consumerResult = 0;
+        consumer = new Thread(() => { try { consumerResult = ProcessTrace(new[] { handle }, 1, IntPtr.Zero, IntPtr.Zero); } catch (Exception) { } }) { IsBackground = true };
+        consumer.Start();
+    }
+
+    // One provider, only these events (EVENT_FILTER_TYPE_EVENT_ID), all levels.
+    static uint Enable(ulong session, Guid provider, ulong keywords, ushort[] ids, Guid source)
+    {
+        int filterSize = 4 + 2 * ids.Length;
+        IntPtr filter = Marshal.AllocHGlobal(filterSize);
+        IntPtr descriptor = Marshal.AllocHGlobal(16);
+        IntPtr parameters = Marshal.AllocHGlobal(48);
+        try
+        {
+            Marshal.WriteByte(filter, 0, 1);                       // FilterIn
+            Marshal.WriteByte(filter, 1, 0);
+            Marshal.WriteInt16(filter, 2, (short)ids.Length);
+            for (int i = 0; i < ids.Length; i++) Marshal.WriteInt16(filter, 4 + 2 * i, (short)ids[i]);
+            Marshal.WriteInt64(descriptor, 0, filter.ToInt64());   // Ptr
+            Marshal.WriteInt32(descriptor, 8, filterSize);         // Size
+            Marshal.WriteInt32(descriptor, 12, unchecked((int)0x80000200)); // EVENT_FILTER_TYPE_EVENT_ID
+            for (int i = 0; i < 48; i++) Marshal.WriteByte(parameters, i, 0);
+            Marshal.WriteInt32(parameters, 0, 2);                  // ENABLE_TRACE_PARAMETERS_VERSION_2
+            Marshal.Copy(source.ToByteArray(), 0, new IntPtr(parameters.ToInt64() + 12), 16);
+            Marshal.WriteInt64(parameters, 32, descriptor.ToInt64());
+            Marshal.WriteInt32(parameters, 40, 1);                 // FilterDescCount
+            return EnableTraceEx2(session, ref provider, 1, 5, keywords, 0, 0, parameters);
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(parameters);
+            Marshal.FreeHGlobal(descriptor);
+            Marshal.FreeHGlobal(filter);
+        }
+    }
+
+    // On the consumer's thread, once per event – must never throw.
+    static void OnRecord(IntPtr record)
+    {
+        try
+        {
+            ushort id = (ushort)Marshal.ReadInt16(record, 40);
+            int pid = Marshal.ReadInt32(record, 12);
+            long time = Marshal.ReadInt64(record, 16);
+            byte[] provider = new byte[16];
+            Marshal.Copy(new IntPtr(record.ToInt64() + 24), provider, 0, 16);
+            var from = new Guid(provider);
+            int kind;  // -1 DXGI/D3D9, else the index in KernelEvents
+            if (from == Dxgi && id == DxgiPresentStop || from == D3d9 && id == D3d9PresentStop)
+            {
+                // Result (the HRESULT of Present) is the first field.
+                IntPtr data = Marshal.ReadIntPtr(record, 96);
+                if (data == IntPtr.Zero || (ushort)Marshal.ReadInt16(record, 86) < 4) return;
+                uint result = (uint)Marshal.ReadInt32(data);
+                if ((int)result < 0 || result == DxgiOccluded || result == D3dOccluded) return;
+                kind = -1;
+            }
+            else if (from == DxgKrnl && (kind = Array.IndexOf(KernelEvents, id)) >= 0) { }
+            else return;
+            lock (gate)
+            {
+                Frames f;
+                if (!frames.TryGetValue(pid, out f)) frames[pid] = f = new Frames();
+                if (kind < 0)
+                {
+                    f.Runtime.Add(time);
+                    // The kernel's events of a process that presents through DXGI or D3D9 are not needed.
+                    foreach (Times k in f.Kernel) k.List.Clear();
+                }
+                else if (f.Runtime.List.Count == 0) f.Kernel[kind].Add(time);
+            }
+        }
+        catch (Exception) { }
+    }
+
+    public Dictionary<string, object> Stop()
+    {
+        if (session != 0)
+        {
+            IntPtr p = Properties();
+            try { ControlTraceW(session, null, p, ControlStop); }
+            finally { Marshal.FreeHGlobal(p); }
+            session = 0;
+        }
+        if (trace != 0)
+        {
+            CloseTrace(trace);
+            trace = 0;
+        }
+        if (consumer != null)
+        {
+            consumer.Join(2000);
+            consumer = null;
+        }
+        if (logfile != IntPtr.Zero) { Marshal.FreeHGlobal(logfile); logfile = IntPtr.Zero; }
+        if (loggerName != IntPtr.Zero) { Marshal.FreeHGlobal(loggerName); loggerName = IntPtr.Zero; }
+        lock (gate) frames.Clear();
+        names.Clear();
+        return new Dictionary<string, object> { { "type", "ok" } };
     }
 }
 

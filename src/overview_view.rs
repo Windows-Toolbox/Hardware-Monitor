@@ -88,6 +88,13 @@ impl OverviewView {
         let value = |x: Option<&Sensor>| x.map(|x| fmt_value(&x.kind, x.value));
         let mut tiles = vec![];
 
+        // FPS: only while a game runs (and the switch on the page is on) – first, it is what one looks at then.
+        if let (Some(game), Some(fps)) = (&state.game, state.own.iter().find(|x| x.id == link::OWN_FPS)) {
+            let name = if game.name.is_empty() { t!("ov.fps.unknown") } else { game.name.clone() };
+            let line = (game.fps >= 1.0).then(|| t!("ov.fps.line", ms = num(1000.0 / game.fps, 1))).unwrap_or_default();
+            tiles.push(Tile { key: "fps", title: t!("ov.fps", name = name), big: fmt_value("Fps", game.fps), color: None, line, chip: None, sensor: fps.clone() });
+        }
+
         // CPU: the temperature the taskbar shows.
         let cpu = of("cpu");
         if let Some(temp) = named(&cpu, "Temperature", &sensors::priority(&s.cpu_sensor, &sensors::CPU_SENSORS)) {
@@ -176,9 +183,9 @@ impl OverviewView {
             ui.label(egui::RichText::new(t!("window.loading_sensors")).color(ui::muted(ui)));
             return;
         }
-        if !self.selected.is_some_and(|k| tiles.iter().any(|t| t.key == k)) {
-            self.selected = Some(tiles[0].key);
-        }
+        // The tile chosen – the FPS tile comes and goes with the game: while it is away the first one shows, and the
+        // choice comes back with it.
+        let current = self.selected.filter(|k| tiles.iter().any(|t| t.key == *k)).unwrap_or(tiles[0].key);
         let sensors: Vec<&Sensor> = tiles.iter().map(|t| &t.sensor).collect();
         extremes_bar(ui, &sensors, state.started, ToMonitor::Reset { ids: vec![] }, t!("minmax.reset_all.help"), out);
         ui.add_space(4.0);
@@ -193,7 +200,7 @@ impl OverviewView {
                     ui.spacing_mut().item_spacing.x = GAP;
                     for tile in row {
                         let (rect, resp) = ui.allocate_exact_size(egui::vec2(tile_width, TILE_HEIGHT), Sense::click());
-                        self.tile(ui, rect, tile, resp.hovered());
+                        self.tile(ui, rect, tile, current == tile.key, resp.hovered());
                         if resp.hovered() {
                             out.footer = Some(t!("ov.tile.help", what = tile.title.clone()));
                         }
@@ -204,7 +211,7 @@ impl OverviewView {
                 });
                 ui.add_space(GAP);
             }
-            if let Some(tile) = tiles.iter().find(|t| Some(t.key) == self.selected) {
+            if let Some(tile) = tiles.iter().find(|t| t.key == current) {
                 let (rect, _) = ui.allocate_exact_size(egui::vec2(width, chart::HEIGHT), Sense::hover());
                 let series = state.history.iter().find(|h| h.id == tile.sensor.id);
                 if let Some(text) = chart::show(ui, rect, &tile.title, &tile.sensor.kind, series) {
@@ -218,9 +225,8 @@ impl OverviewView {
         }
     }
 
-    fn tile(&self, ui: &egui::Ui, rect: egui::Rect, tile: &Tile, hovered: bool) {
+    fn tile(&self, ui: &egui::Ui, rect: egui::Rect, tile: &Tile, selected: bool, hovered: bool) {
         let painter = ui.painter_at(rect);
-        let selected = self.selected == Some(tile.key);
         let fill = if hovered { ui.visuals().widgets.hovered.weak_bg_fill } else { ui.visuals().extreme_bg_color };
         painter.rect_filled(rect, 6.0, fill);
         if selected {

@@ -77,6 +77,8 @@ pub enum ToMonitor {
 /// the estimate.
 pub const OWN_PLUG: &str = "own/plug";
 pub const OWN_ESTIMATE: &str = "own/estimate";
+/// The game's frames per second while the FPS tile is shown.
+pub const OWN_FPS: &str = "own/fps";
 
 /// Monitor → window.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -206,4 +208,10 @@ pub struct State {
     /// box) – `None` without one.
     #[serde(default)]
     pub gpu: Option<crate::nvml::Facts>,
+    /// A Ryzen's PPT, TDC and EDC from its SMU (the CPU tab's box) – only while the CPU tab is shown.
+    #[serde(default)]
+    pub ryzen: Option<crate::ryzen::Limits>,
+    /// The game and its frames per second (the overview's FPS tile) – while the switch is on and one runs.
+    #[serde(default)]
+    pub game: Option<crate::fps::Game>,
 }

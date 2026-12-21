@@ -17,7 +17,8 @@
     "  a tab of its own:  {\"title\": \"tab.power\", \"view\": \"power\"}  – overview, power, fans, health (the drives),",
     "                     hardware_data, all (\"all\": everything LibreHardwareMonitor finds, for looking up names)",
     "  a line below:      \"hint\": \"hint.fans_moved\", \"hint_tab\": \"tab.fans\"  – on a tab, a text with a link to a tab",
-    "  a box above:       \"box\": \"gpu\" (clock limit, power limit, PCIe), \"ram\" (speed, XMP), \"voltages\" (their colours)",
+    "  a box above:       \"box\": \"ryzen\" (PPT, TDC, EDC against their limits), \"gpu\" (clock limit, power limit,",
+    "                     PCIe), \"ram\" (speed, XMP), \"voltages\" (their colours)",
     "",
     "What a PC does not have is simply not shown; a tab whose devices the PC has none of is hidden.",
     "explanations: [sensor type, pattern, text id] – the text in the footer when the mouse is over a value; the first",
@@ -29,7 +30,7 @@
   ],
   "tabs": [
     {"title": "tab.overview", "view": "overview"},
-    {"title": "tab.cpu", "groups": [
+    {"title": "tab.cpu", "box": "ryzen", "groups": [
       {"device": "cpu", "values": [
         {"section": "section.load_clock", "values": [
           {"sensor": "CPU Total", "text": "value.cpu_total"},

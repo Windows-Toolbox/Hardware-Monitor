@@ -167,6 +167,17 @@ into a signed zip and publishes it as a GitHub release (the version from `Cargo.
   or "does not turn"; then the header is as set again. In the tab "Drives" a **forecast** of an SSD's life: the
   monitor notes once a day per drive what was written and the life left; from 3 days on it says "about 5 years at
   20 GB a day" (wear per GB written so far × GB a day lately)
+- ✓ Tabs as in the board, part 4 (2026-12-21, tried by hand: the box on a 5800X3D, FPS of a game in a window
+  beside the detail window; needs "Set up" once – the bridge is new): above
+  the CPU tab a box with a Ryzen's **PPT, TDC and EDC** against their limits and the one closest to its limit, from
+  the SMU's PM table through the PawnIO module LHM brings along (no driver of our own). Only while the CPU tab is
+  shown and at most every 2 s, since each reading asks the SMU to copy its table (message 0x05, which changes no
+  setting); the first copy after a start is often refused, so the bridge asks once more. Layouts of Ryzen 3000 and
+  5000 (checked on a 5800X3D, table 0x380905); EDC is worked out like ryzen_monitor does. **FPS** of the game as a
+  tile in the overview (switch on the page, off by default): an ETW session in the bridge on the frames programs
+  present (DXGI, D3D9, the graphics kernel – like PresentMon, nothing goes into the game), only while the overview
+  is shown; the game is the program that presents and keeps the card's 3D engine busy (≥ 10 %, Windows' "GPU
+  Engine" counters), the one in front first
 - ◐ A fresh PC from the release zip alone
 
 ## Later

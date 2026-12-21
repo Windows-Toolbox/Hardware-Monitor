@@ -23,10 +23,12 @@ use crate::bridge::{self, Bridge};
 use crate::content;
 use crate::energy::{self, EnergyLog, MinuteLog, PlugLog};
 use crate::fans::{self, Controller, Fans};
+use crate::fps::{self, Picker};
 use crate::history::History;
 use crate::link::{self, ToWindow};
 use crate::nvml::Nvml;
 use crate::plug::{self, Plug};
+use crate::ryzen;
 use crate::sensors::{self, Hardware, Reading, Sensor};
 use crate::{Monitor, Phase, Report, Settings};
 
@@ -38,6 +40,10 @@ const DRIVE_LOG_RETRY: Duration = Duration::from_secs(600);
 const GPU_EVERY: Duration = Duration::from_secs(30);
 /// The drives through LHM (temperatures, rates) while nothing shows them – their temperatures change slowly.
 const DRIVES_EVERY: Duration = Duration::from_secs(60);
+/// A Ryzen's PM table at most this often while the CPU tab is shown – each reading asks the SMU to copy it to RAM.
+const PM_EVERY: Duration = Duration::from_secs(2);
+/// After the bridge could not start the FPS session (a game's anti-cheat may refuse it for a while): the next try.
+const FPS_RETRY: Duration = Duration::from_secs(10);
 /// After the bridge could not be started or has gone: the next try.
 const RETRY: Duration = Duration::from_secs(10);
 /// While no plug was found: the next look.
@@ -318,6 +324,16 @@ fn session(rt: &Runtime<Monitor>, b: &Bridge, history: &mut History) -> Result<(
     // When the card and the drives were last read through LHM; the ids of the card's values for NVML's.
     let (mut gpu_read, mut storage_read): (Option<Instant>, Option<Instant>) = (None, None);
     let mut gpu_ids: HashMap<(String, String), String> = HashMap::new();
+    // The CPU tab's Ryzen limits: the last reading, when, and whether this PC has none (asked no more).
+    let (mut ryzen, mut pm_read, mut pm_none): (Option<ryzen::Limits>, Option<Instant>, bool) = (None, None, false);
+    let mut pm_logged = false;
+    // The game whose FPS minimum and maximum count now – kept when it is gone for a moment (Alt+Tab).
+    let mut fps_pid: Option<u32> = None;
+    // The processes' share of the 3D engine – open while the FPS session runs.
+    let mut gpu_load: Option<fps::GpuLoad> = None;
+    // The FPS tile: whether the bridge's session runs, the game, the last error and when to try again.
+    let (mut fps_on, mut picker, mut game) = (false, Picker::default(), None::<fps::Game>);
+    let (mut fps_error, mut fps_next): (Option<String>, Option<Instant>) = (None, None);
     let result = loop {
         if !wanted(rt) {
             break Ok(());
@@ -475,6 +491,94 @@ fn session(rt: &Runtime<Monitor>, b: &Bridge, history: &mut History) -> Result<(
         let plug_watts = plug_view.watts;
         publish(rt, running_report(&s, cpu, has_gpu.then_some(gpu), summary, plug_view));
 
+        // The CPU tab: a Ryzen's PPT, TDC and EDC from its SMU – only while the tab is shown (the user's choice,
+        // 2026-12-20: the SMU is asked for its table only then).
+        let window_open = rt.with(|p, _| p.window.is_some());
+        let cpu_tab = window_open && want.view == "list" && want.devices.as_ref().is_some_and(|d| d.iter().any(|x| x == "cpu"));
+        // Left: the last reading stays (sent only while the tab is shown), so that coming back within PM_EVERY shows
+        // it at once instead of the box appearing a moment later.
+        if cpu_tab && !pm_none && pm_read.is_none_or(|t| t.elapsed() >= PM_EVERY) {
+            pm_read = Some(Instant::now());
+            match b.ask(json!({"cmd": "pm_table"})) {
+                Ok(answer) => {
+                    let version = answer["version"].as_u64().unwrap_or(0) as u32;
+                    let values: Vec<f32> = answer["values"].as_array().map(|v| v.iter().map(|x| x.as_f64().unwrap_or(0.0) as f32).collect()).unwrap_or_default();
+                    ryzen = ryzen::parse(version, &values);
+                    if !ryzen::known(version) {
+                        // No layout for this version: nothing to show, so the SMU is not asked again.
+                        app::log(&format!("Ryzen PM table 0x{version:06X}: no layout known – no box"));
+                        pm_none = true;
+                    } else if !pm_logged && ryzen.is_some() {
+                        pm_logged = true;
+                        app::log(&format!("Ryzen PM table 0x{version:06X}: PPT, TDC and EDC read"));
+                    }
+                }
+                Err(why) => {
+                    if b.hung() {
+                        break Err(why);
+                    }
+                    ryzen = None;
+                    // Busy: asked again in PM_EVERY. Anything else (no Ryzen, no table): not again with this bridge.
+                    if !why.starts_with(ryzen::BUSY) {
+                        app::log(&format!("no Ryzen PM table: {why}"));
+                        pm_none = true;
+                    }
+                }
+            }
+        }
+        // The FPS tile: the bridge's ETW session only while the switch is on and the overview is shown.
+        let mut new_game = false;
+        if s.fps && window_open && want.view == "overview" {
+            if fps_next.is_none_or(|t| Instant::now() >= t) {
+                match b.ask(json!({"cmd": "fps", "on": true})) {
+                    Ok(answer) => {
+                        fps_error = None;
+                        let presenting = fps::parse(&answer);
+                        fps_on = true;
+                        if gpu_load.is_none() {
+                            gpu_load = fps::GpuLoad::open();
+                        }
+                        let load = gpu_load.as_mut().map(fps::GpuLoad::read).unwrap_or_default();
+                        let found = picker.pick(&presenting, &load, fps::front());
+                        if let Some(g) = found.as_ref().filter(|g| fps_pid != Some(g.pid)) {
+                            new_game = true;
+                            fps_pid = Some(g.pid);
+                            app::log(&format!("FPS: the game is {} (pid {})", g.name, g.pid));
+                        }
+                        game = found;
+                    }
+                    Err(why) => {
+                        if b.hung() {
+                            break Err(why);
+                        }
+                        if fps_error.as_ref() != Some(&why) {
+                            app::log(&format!("FPS: {why}"));
+                        }
+                        fps_error = Some(why);
+                        // Asked to start: whatever the bridge has of a session is ended when the tile goes.
+                        fps_on = true;
+                        fps_next = Some(Instant::now() + FPS_RETRY);
+                        game = None;
+                    }
+                }
+            }
+        } else if fps_on {
+            if let Err(why) = b.ask(json!({"cmd": "fps", "on": false})) {
+                if b.hung() {
+                    break Err(why);
+                }
+                app::log(&format!("FPS: ending the session: {why}"));
+            }
+            (fps_on, picker, game, fps_error, fps_next, fps_pid, gpu_load) = (false, Picker::default(), None, None, None, None, None);
+        }
+        if let Some(g) = &game {
+            history.record(link::OWN_FPS, g.fps, unix);
+            // Another game: its own minimum and maximum, from its first value.
+            if new_game {
+                history.reset(&[link::OWN_FPS.to_string()], unix);
+            }
+        }
+
         // The window, if one is open: what it shows.
         if let Some(window) = rt.with(|p, _| p.window.clone()) {
             if matches!(want.view.as_str(), "health" | "overview" | "hardware_data") && drives_read.is_none_or(|t| t.elapsed() >= HEALTH_EVERY) {
@@ -554,8 +658,10 @@ fn session(rt: &Runtime<Monitor>, b: &Bridge, history: &mut History) -> Result<(
                 drive_days: (want.view == "health").then(|| drive_log.drives.clone()),
                 started: history.started,
                 history: wanted.iter().filter_map(|id| history.series(id, unix)).collect(),
-                own: own_values(history, estimate, plug_watts),
+                own: own_values(history, estimate, plug_watts, game.as_ref().map(|g| g.fps)),
                 gpu: nvml.as_ref().map(Nvml::facts),
+                ryzen: if cpu_tab { ryzen } else { None },
+                game: game.clone(),
             };
             let _ = window.send(&ToWindow::State(Box::new(state)));
         }
@@ -646,17 +752,20 @@ fn card_ids(hardware: &[Hardware]) -> HashMap<(String, String), String> {
     ids
 }
 
-/// The monitor's own values for the window, with their minimum and maximum: the estimate, and the plug's power while
-/// it is known.
-fn own_values(history: &History, estimate: f64, plug: Option<f64>) -> Vec<Sensor> {
-    let one = |id: &str, value: f64| {
+/// The monitor's own values for the window, with their minimum and maximum: the estimate, the plug's power while
+/// it is known and the game's frames per second while one runs.
+fn own_values(history: &History, estimate: f64, plug: Option<f64>, fps: Option<f64>) -> Vec<Sensor> {
+    let one = |id: &str, kind: &str, value: f64| {
         let (min, max) = history.min_max(id).unzip();
         let since = history.since(id).filter(|t| *t > history.started);
-        Sensor { id: id.to_string(), kind: "Power".into(), name: id.to_string(), value, control: None, min, max, since }
+        Sensor { id: id.to_string(), kind: kind.into(), name: id.to_string(), value, control: None, min, max, since }
     };
-    let mut out = vec![one(link::OWN_ESTIMATE, estimate)];
+    let mut out = vec![one(link::OWN_ESTIMATE, "Power", estimate)];
     if let Some(w) = plug {
-        out.push(one(link::OWN_PLUG, w));
+        out.push(one(link::OWN_PLUG, "Power", w));
+    }
+    if let Some(f) = fps {
+        out.push(one(link::OWN_FPS, "Fps", f));
     }
     out
 }

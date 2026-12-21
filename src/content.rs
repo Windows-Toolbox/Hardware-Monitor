@@ -27,8 +27,9 @@ pub struct Tab {
     pub hint: Option<String>,
     #[serde(default)]
     pub hint_tab: Option<String>,
-    /// A box above the values: "gpu" (why the clock is held back, power limit, PCIe link), "ram" (the speed and
-    /// whether XMP works), "voltages" (what the colours of the voltages mean).
+    /// A box above the values: "ryzen" (a Ryzen's PPT, TDC and EDC against their limits), "gpu" (why the clock is
+    /// held back, power limit, PCIe link), "ram" (the speed and whether XMP works), "voltages" (what the colours of
+    /// the voltages mean).
     #[serde(default, rename = "box")]
     pub panel: Option<String>,
 }
