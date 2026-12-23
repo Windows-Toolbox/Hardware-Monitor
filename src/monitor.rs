@@ -256,21 +256,32 @@ fn seconds(at: SystemTime) -> u64 {
     at.duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
+/// Nothing reads the fans any more: what was last known of them is not shown on.
+fn forget_fans(rt: &Runtime<Monitor>) {
+    rt.with(|p, _| {
+        p.fan_info.clear();
+        p.pumps_stopped.clear();
+    });
+}
+
 /// Runs until the program is stopped.
 pub fn run(rt: &Runtime<Monitor>) {
     publish(rt, Report::starting());
     // The minimum and maximum count from here – also over a new connection to the bridge.
     let mut history = History::new(seconds(SystemTime::now()));
+    // Likewise: a pump that stands still after a new connection turned before it.
+    let mut pump_watch = fans::PumpWatch::default();
     while wanted(rt) {
         crate::do_orders(rt, None);
         if !setup::pending(bridge::ID, &bridge::steps()).is_empty() {
+            forget_fans(rt);
             publish(rt, report(Phase::NotSetUp, t!("message.bridge_not_set_up")));
             rt.sleep(Duration::from_secs(5));
             continue;
         }
         match Bridge::start() {
             Ok(b) => {
-                if let Err(why) = session(rt, &b, &mut history) {
+                if let Err(why) = session(rt, &b, &mut history, &mut pump_watch) {
                     app::log(&format!("the Rust monitor stopped reading: {why}"));
                     if b.hung() {
                         drop(b);
@@ -287,10 +298,7 @@ pub fn run(rt: &Runtime<Monitor>) {
         }
     }
     kit::process::efficiency_mode(false);
-    rt.with(|p, _| {
-        p.fan_info.clear();
-        p.pumps_stopped.clear();
-    });
+    forget_fans(rt);
     // A detail window would show old values: it closes with the monitor.
     if let Some(window) = rt.with(|p, _| p.window.take()) {
         window.close();
@@ -299,7 +307,7 @@ pub fn run(rt: &Runtime<Monitor>) {
 
 /// One connection to the bridge: open, then read round after round. `Err` when the bridge failed. However it ends,
 /// every fan is handed back and the logs are saved.
-fn session(rt: &Runtime<Monitor>, b: &Bridge, history: &mut History) -> Result<(), String> {
+fn session(rt: &Runtime<Monitor>, b: &Bridge, history: &mut History, pump_watch: &mut fans::PumpWatch) -> Result<(), String> {
     let opened = b.ask(json!({"cmd": "open", "groups": sensors::FAST_GROUPS}))?;
     if opened["elevated"].as_bool() != Some(true) {
         app::log("the bridge runs without admin rights – CPU and motherboard values are missing");
@@ -315,7 +323,6 @@ fn session(rt: &Runtime<Monitor>, b: &Bridge, history: &mut History) -> Result<(
     let mut drive_log_tried: Option<(String, Instant)> = None;
     let mut plug: Option<PlugReader> = None;
     let mut controller = Controller::default();
-    let mut pump_watch = fans::PumpWatch::default();
     let (mut later, mut complete, mut battery) = (false, false, false);
     let mut present: Option<Vec<String>> = None;
     let mut drives: Option<Value> = None;
@@ -473,15 +480,22 @@ fn session(rt: &Runtime<Monitor>, b: &Bridge, history: &mut History) -> Result<(
         }
         let fan_name = |id: &str| s.fan_names.get(id).cloned().or_else(|| controller.items.iter().find(|i| i.id == id).map(|i| i.name.clone())).unwrap_or_default();
         let (stopped, new) = pump_watch.watch(&controller.items, &controller.pumps, &speeds);
-        for id in new {
-            let name = fan_name(&id);
+        let new: Vec<String> = new.iter().map(|id| fan_name(id)).collect();
+        for name in &new {
             app::log(&format!("the pump {name} stopped (0 rpm)"));
-            // Its own thread: the message waits for a click, the fans and temperatures go on.
-            let (title, text) = (t!("pump.stopped.title"), t!("pump.stopped.text", name = name));
-            std::thread::spawn(move || app::message_box(&title, &text, true));
+        }
+        // Only if wanted: above everything, even a game. One message for all of them, as only one can be open; it waits
+        // for a click on a thread of its own.
+        if s.pump_alarm && !new.is_empty() {
+            let (title, text) = (t!("pump.stopped.title"), t!("pump.stopped.text", name = new.join(", ")));
+            std::thread::spawn(move || kit::notify::insist(&title, &text));
         }
         let stopped_names: Vec<String> = stopped.iter().map(|id| fan_name(id)).collect();
-        rt.with(|p, _| p.pumps_stopped = stopped_names);
+        // The status line names them: said even if no temperature changes with it. On a new connection the fans are only
+        // known once everything is read; until then what was known stays.
+        if complete && rt.with(|p, _| std::mem::replace(&mut p.pumps_stopped, stopped_names.clone()) != stopped_names) {
+            rt.changed();
+        }
 
         let cpu_gpu = reading.cpu_power().unwrap_or(0.0) + gpu_power.unwrap_or(0.0);
         let summary = summary(&s, estimate, cpu_gpu, plug_view.watts, &energy, &plug_log);

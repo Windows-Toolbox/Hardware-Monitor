@@ -1,6 +1,6 @@
 [package]
 name = "hardware-monitor"
-version = "1.0.3"
+version = "1.0.0"
 edition = "2024"
 license = "MIT"
 publish = false
@@ -11,8 +11,9 @@ repository = "https://github.com/Windows-Toolbox/Hardware-Monitor"
 [package.metadata.toolbox]
 id = "hardware_monitor"
 exe = "HardwareMonitor.exe"
-category = { de = "Allgemein", en = "General" }
+category = { de = "Tools", en = "Tools" }
 background = true
+window = true
 name = "Hardware Monitor"
 description = { de = "CPU- und GPU-Temperatur in der Taskleiste; ein Klick auf ein Symbol zeigt fast alle Hardware-Werte – dazu Stromverbrauch, Lüfterkurven und Laufwerkszustand.", en = "CPU and GPU temperature in the taskbar; a click on an icon shows almost all hardware values – plus power consumption, fan curves and drive health." }
 

@@ -3,7 +3,7 @@
 //! closed, giving all its memory back. What it shows comes from `detail_window.json` (`content.rs`).
 //!
 //! The two temperatures large at the top, privacy mode, "Loading data …" / "● Live", the
-//! gear (the page in the Toolbox); tabs that wrap; in a list tab the devices with their values, each with its minimum
+//! gear (the settings); tabs that wrap; in a list tab the devices with their values, each with its minimum
 //! and maximum since the monitor started (or since "Reset") – a click on a row shows its last hour below it
 //! (`chart.rs`), a click on a value or a device name copies it, rows can be selected (click, Ctrl/Shift+click,
 //! dragging) and copied (Ctrl+C, right click), the footer explains the value under the mouse. Size and position are
@@ -408,12 +408,8 @@ impl eframe::App for App {
                         footer = Some((t!("window.gear"), ui::muted(ui)));
                     }
                     if gear.clicked() {
-                        // The page in the Toolbox; no Toolbox → say so.
-                        std::thread::spawn(|| {
-                            if !kit::app::open_in_toolbox(crate::bridge::ID) {
-                                kit::app::log("no Toolbox runs – its page cannot be shown");
-                            }
-                        });
+                        // In the Toolbox, else in a window of their own.
+                        std::thread::spawn(crate::show_settings);
                     }
                     let (status, color) = if self.live { (format!("●  {}", t!("window.live")), ui::accent(ui)) } else { (t!("window.loading"), ui::muted(ui)) };
                     ui.label(RichText::new(status).color(color));

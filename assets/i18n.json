@@ -1,19 +1,11 @@
 {
-  "page.status": {
-    "de": "Status",
-    "en": "Status"
-  },
-  "page.stopped": {
-    "de": "Gestoppt – „Starten“ oben startet den Monitor.",
-    "en": "Stopped – “Start” above starts the monitor."
-  },
   "page.setup": {
     "de": "Einrichtung",
     "en": "Setup"
   },
   "page.setup.text": {
-    "de": "Der Monitor läuft ohne Adminrechte. Nur ein kleiner Teil braucht sie: die Brücke zu LibreHardwareMonitor, die die Sensoren liest und die Lüfter steuert. „Einrichten“ installiert den Treiber PawnIO, legt die Brücke und LibreHardwareMonitor nach {folder} – dort darf nur ein Admin schreiben – und trägt die Aufgabe {task} ein, die die Brücke ohne Nachfrage startet. Windows fragt dafür einmal nach Adminrechten. Ob der Monitor mit Windows startet, stellst du oben mit „Mit Windows starten“ ein.",
-    "en": "The monitor runs without admin rights. Only a small part needs them: the bridge to LibreHardwareMonitor, which reads the sensors and controls the fans. “Set up” installs the driver PawnIO, puts the bridge and LibreHardwareMonitor into {folder} – only an admin can write there – and registers the task {task}, which starts the bridge without a prompt. Windows asks for admin rights once. Whether the monitor starts with Windows is the switch “Start with Windows” above."
+    "de": "Der Monitor läuft ohne Adminrechte. Nur ein kleiner Teil braucht sie: die Brücke zu LibreHardwareMonitor, die die Sensoren liest und die Lüfter steuert. „Einrichten“ installiert den Treiber PawnIO, legt die Brücke und LibreHardwareMonitor nach {folder} – dort darf nur ein Admin schreiben – und trägt die Aufgabe {task} ein, die die Brücke ohne Nachfrage startet. Windows fragt dafür einmal nach Adminrechten.",
+    "en": "The monitor runs without admin rights. Only a small part needs them: the bridge to LibreHardwareMonitor, which reads the sensors and controls the fans. “Set up” installs the driver PawnIO, puts the bridge and LibreHardwareMonitor into {folder} – only an admin can write there – and registers the task {task}, which starts the bridge without a prompt. Windows asks for admin rights once."
   },
   "page.setup.there": {
     "de": "{what}: da",
@@ -75,6 +67,10 @@
     "de": "Anzeige",
     "en": "Display"
   },
+  "page.temperatures": {
+    "de": "Temperaturen und Grenzen",
+    "en": "Temperatures and limits"
+  },
   "page.sensor_cpu": {
     "de": "Sensor im CPU-Symbol",
     "en": "Sensor in the CPU icon"
@@ -84,8 +80,8 @@
     "en": "Sensor in the GPU icon"
   },
   "page.sensor.text": {
-    "de": "Gibt es den gewählten Sensor nicht, wird automatisch gewählt. Andere Sensornamen gehen über die Einstellungsdatei – so, wie sie im Detailfenster heißen.",
-    "en": "If the chosen sensor doesn't exist, one is chosen automatically. Other sensor names go through the settings file – as the detail window names them."
+    "de": "Gibt es den gewählten Sensor nicht, wird automatisch gewählt. Andere Sensornamen gehen über die Einstellungsdatei (im Menü ⋯) – so, wie sie im Detailfenster heißen.",
+    "en": "If the chosen sensor doesn't exist, one is chosen automatically. Other sensor names go through the settings file (in the menu ⋯) – as the detail window names them."
   },
   "page.colors.text": {
     "de": "Farbe der Temperaturen – getrennt, weil CPUs unter Last deutlich heißer werden dürfen als Grafikkarten. Mainboard und Laufwerke im Detailfenster richten sich nach der CPU.",
@@ -118,6 +114,10 @@
   "page.privacy.switch": {
     "de": "Seriennummern, MAC-Adressen und Computernamen verstecken",
     "en": "Hide serial numbers, MAC addresses and computer name"
+  },
+  "page.tab.power": {
+    "de": "Strom",
+    "en": "Power"
   },
   "page.power": {
     "de": "Stromverbrauch",
@@ -175,25 +175,25 @@
     "de": "Alle gespeicherten Daten löschen",
     "en": "Delete all saved data"
   },
-  "page.power.delete_really": {
-    "de": "Wirklich löschen",
-    "en": "Really delete"
-  },
   "page.power.delete_question": {
-    "de": "Alle aufgezeichneten Verbrauchsdaten löschen? Das lässt sich nicht rückgängig machen.",
-    "en": "Delete all logged power consumption data? This can't be undone."
-  },
-  "page.fans": {
-    "de": "Lüftersteuerung",
-    "en": "Fan control"
+    "de": "Alle aufgezeichneten Verbrauchsdaten löschen? Auch die der Steckdose. Das lässt sich nicht rückgängig machen. Die Einstellungen bleiben.",
+    "en": "Delete all logged power consumption data? Those of the smart plug too. This can't be undone. The settings stay."
   },
   "page.fans.text": {
-    "de": "Kurven für die Lüfter der Grafikkarte und die Lüfteranschlüsse des Mainboards – eingestellt im Detailfenster, Tab „Fans“: je Lüfter Auto, eine Kurve oder eine feste Drehzahl. Ab der roten Temperaturgrenze läuft ein gesteuerter Lüfter immer mit 100 %; beim Beenden geht jeder Lüfter zurück an Grafikkarte oder BIOS. „Alles zurücksetzen“ stellt alle Lüfter auf Auto.",
-    "en": "Curves for the graphics card fans and the motherboard fan headers – set in the detail window, tab \"Fans\": per fan Auto, a curve or a fixed speed. From the red temperature limit on a controlled fan always runs at 100 %; when quitting, every fan is handed back to the graphics card or the BIOS. \"Reset everything\" sets all fans back to Auto."
+    "de": "Kurven für die Lüfter der Grafikkarte und die Lüfteranschlüsse des Mainboards – eingestellt im Detailfenster, Tab „Lüfter“: je Lüfter Auto, eine Kurve oder eine feste Drehzahl. Ab der roten Temperaturgrenze läuft ein gesteuerter Lüfter immer mit 100 %; beim Beenden geht jeder Lüfter zurück an Grafikkarte oder BIOS.",
+    "en": "Curves for the graphics card fans and the motherboard fan headers – set in the detail window, tab “Fans”: per fan Auto, a curve or a fixed speed. From the red temperature limit on a controlled fan always runs at 100 %; when quitting, every fan is handed back to the graphics card or the BIOS."
   },
   "page.fans.show": {
     "de": "Lüftersteuerung öffnen",
     "en": "Open fan control"
+  },
+  "page.pump_alarm.switch": {
+    "de": "Fenster zeigen, wenn eine Pumpe stehen bleibt",
+    "en": "Show a window when a pump stops"
+  },
+  "page.pump_alarm.text": {
+    "de": "Das Fenster kommt in den Vordergrund, auch über die meisten Spiele. Die Tastatur bleibt dabei beim Spiel. Auch ohne diesen Schalter steht es in der Statuszeile des Hardware Monitors – und an seinem Symbol in der Taskleiste, wenn du mit der Maus darauf zeigst. Welcher Lüfteranschluss eine Pumpe ist, legst du im Detailfenster fest, Tab „Lüfter“.",
+    "en": "The window comes to the front, even over most games. The keyboard stays with the game. Without this switch, too, the status line of the Hardware Monitor says it – and its icon in the taskbar when you point at it with the mouse. Which fan header is a pump is set in the detail window, tab “Fans”."
   },
   "page.detail_window": {
     "de": "Detailfenster",
@@ -207,21 +207,25 @@
     "de": "Ordner öffnen",
     "en": "Open folder"
   },
-  "page.advanced": {
-    "de": "Erweitert",
-    "en": "Advanced"
+  "page.good": {
+    "de": "Gut zu wissen",
+    "en": "Good to know"
   },
-  "page.open_log": {
-    "de": "Log öffnen",
-    "en": "Open log"
+  "page.pc": {
+    "de": "Was dieses Programm an deinem PC tut",
+    "en": "What this program does to your PC"
   },
-  "page.open_settings_file": {
-    "de": "Einstellungsdatei öffnen",
-    "en": "Open settings file"
+  "page.pc.text": {
+    "de": "•  Adminrechte: Das Programm selbst hat keine. Nur die Brücke läuft damit. Bei „Einrichten“ und „Deinstallieren“ fragt Windows dich danach.\n•  Außerhalb seines Ordners: der Treiber PawnIO, der Ordner {folder} und die Aufgabe {task} – alles erst mit „Einrichten“. Dazu ein Eintrag im Autostart, wenn „Mit Windows starten“ an ist.\n•  Hardware: Es liest nur. Verändert wird allein die Drehzahl der Lüfter, für die du im Detailfenster etwas einstellst oder die du dort prüfst oder kurz aufdrehst.\n•  Internet: „Einrichten“ lädt LibreHardwareMonitor von GitHub und PawnIO über winget, den Paketdienst von Windows. Nach einem Update sieht das Programm bei GitHub nur nach, wenn du es verlangst. Deine Werte bleiben auf dem PC.\n•  Heimnetz: Nur wenn „Steckdose auslesen“ an ist, sucht und fragt es die Steckdose.\n•  Eine Anmeldung oder ein Konto braucht es nicht.",
+    "en": "•  Admin rights: the program itself has none. Only the bridge runs with them. For “Set up” and “Uninstall” Windows asks you for them.\n•  Outside its folder: the driver PawnIO, the folder {folder} and the task {task} – all of it only with “Set up”. Plus an autostart entry if “Start with Windows” is on.\n•  Hardware: it only reads. The one thing it changes is the speed of fans you set, check or boost in the detail window.\n•  Internet: “Set up” downloads LibreHardwareMonitor from GitHub, and PawnIO through winget, the package service of Windows. The program looks for an update on GitHub only when you ask for it. Your values stay on the PC.\n•  Home network: only if “Read the plug” is on, it looks for the plug and asks it.\n•  It needs no sign-in and no account."
   },
   "page.reset": {
     "de": "Alles zurücksetzen",
     "en": "Reset everything"
+  },
+  "page.reset.question": {
+    "de": "Alle Einstellungen zurücksetzen? Weg sind dann auch alle Lüfterkurven und festen Drehzahlen (jeder Lüfter läuft wieder automatisch), die Namen der Lüfter, was als Pumpe oder CPU-Lüfter markiert ist, und Größe und Platz des Detailfensters. Es bleiben: die Einrichtung, die aufgezeichneten Verbrauchsdaten und detail_window.json.",
+    "en": "Reset all settings? That also removes all fan curves and fixed speeds (every fan goes back to automatic), the names of the fans, what is marked as a pump or CPU fan, and the detail window's size and place. What stays: the setup, the logged power consumption data and detail_window.json."
   },
   "message.starting": {
     "de": "Wird gestartet …",
@@ -270,6 +274,10 @@
   "page.bridge.remove": {
     "de": "Deinstallieren",
     "en": "Uninstall"
+  },
+  "page.bridge.remove_question": {
+    "de": "Die Brücke entfernen? Ohne sie hat der Monitor keine Werte mehr, und die Lüfter laufen wieder automatisch. Deine Einstellungen und Daten bleiben. Der Treiber PawnIO bleibt auch, weil andere Programme ihn nutzen können. „Einrichten“ holt die Brücke zurück.",
+    "en": "Remove the bridge? Without it the monitor has no values any more, and the fans go back to automatic. Your settings and data stay. The driver PawnIO stays too, as other programs may use it. “Set up” brings the bridge back."
   },
   "page.bridge.pawnio": {
     "de": "„Deinstallieren“ entfernt die Aufgabe und den Ordner. PawnIO bleibt installiert, weil andere Programme es nutzen können – entfernen lässt es sich in den Windows-Einstellungen unter Apps.",
@@ -335,6 +343,10 @@
     "de": "Lüfter {name}: ließ sich nicht setzen – zurück an die Automatik",
     "en": "Fan {name}: could not be set – handed back to automatic"
   },
+  "page.fan.too_hot": {
+    "de": "Lüfter {name}: Der PC ist viel zu heiß – zurück an die Automatik, bis er abgekühlt ist",
+    "en": "Fan {name}: the PC is far too hot – handed back to automatic until it has cooled down"
+  },
   "page.fan.boost": {
     "de": "Lüfter {name}: kurz aufgedreht (100 %)",
     "en": "Fan {name}: boosted (100 %)"
@@ -344,8 +356,8 @@
     "en": "Fan {name}: being checked (100 %, then 40 %)"
   },
   "page.pump.stopped": {
-    "de": "Pumpe {name} steht: 0 U/min!",
-    "en": "Pump {name} has stopped: 0 rpm!"
+    "de": "Pumpe „{name}“ steht: 0 U/min!",
+    "en": "Pump “{name}” has stopped: 0 rpm!"
   },
   "pump.stopped.title": {
     "de": "Hardware Monitor: Pumpe steht",
@@ -402,6 +414,10 @@
   "page.plug.stopped": {
     "de": "Wird gelesen, sobald der Monitor läuft.",
     "en": "Read as soon as the monitor runs."
+  },
+  "page.tab.fans": {
+    "de": "Lüfter",
+    "en": "Fans"
   },
   "plug.waiting": {
     "de": "Warte auf die Steckdose …",
@@ -480,8 +496,8 @@
     "en": "Privacy mode: off"
   },
   "message.bridge_not_set_up": {
-    "de": "Noch nicht eingerichtet – „Einrichten“ unten.",
-    "en": "Not set up yet – “Set up” below."
+    "de": "Noch nicht eingerichtet – das erledigt „Einrichten“",
+    "en": "Not set up yet – “Set up” does that"
   },
   "message.bridge_lost": {
     "de": "Die Brücke hat aufgehört zu antworten ({why}) – neuer Versuch in 10 s.",
@@ -520,8 +536,8 @@
     "en": "Click a row to see its last 60 minutes, click a value or device name to copy it. Several rows: select them (drag, Ctrl+click or Shift+click, Ctrl+A) and copy with Ctrl+C. Hover over a value for an explanation."
   },
   "window.gear": {
-    "de": "Einstellungen des Hardware-Monitors – öffnet seine Seite in der Toolbox (startet sie, falls nötig).",
-    "en": "Hardware Monitor settings – opens its page in the Toolbox (starts it if needed)."
+    "de": "Öffnet die Einstellungen des Hardware Monitors.",
+    "en": "Opens the settings of the Hardware Monitor."
   },
   "window.privacy": {
     "de": "Privacy mode",
@@ -534,10 +550,6 @@
   "window.privacy.off_help": {
     "de": "Privacy mode ist aus. Klicken, um Seriennummern, MAC-Adressen, die Prozessor-ID und den Computernamen zu verbergen – auf dem Bildschirm und beim Kopieren, z. B. für Screenshots oder Forenbeiträge.",
     "en": "Privacy mode is off. Click to hide serial numbers, MAC addresses, the processor ID and the computer name – on screen and when copying, e.g. for screenshots or forum posts."
-  },
-  "window.privacy.hidden": {
-    "de": "Vom Privacy mode verborgen – ein Klick kopiert ████████, nicht den echten Wert.",
-    "en": "Hidden by privacy mode – a click copies ████████, not the real value."
   },
   "window.live": {
     "de": "Live",
@@ -556,16 +568,8 @@
     "en": "No matching sensors on this PC."
   },
   "window.content_error": {
-    "de": "Fehler in detail_window.json (Details im Log): {error}",
+    "de": "Fehler in detail_window.json (Details im Protokoll): {error}",
     "en": "Error in detail_window.json (details in the log): {error}"
-  },
-  "window.toolbox_error": {
-    "de": "Toolbox ließ sich nicht öffnen – Details im Log",
-    "en": "Couldn't open the Toolbox – details in the log"
-  },
-  "window.click_value": {
-    "de": "Klick auf den Wert kopiert ihn.",
-    "en": "Click the value to copy it."
   },
   "window.click_name": {
     "de": "Klick auf den Namen kopiert „{name}“.",
@@ -676,8 +680,8 @@
     "en": "Copies the bars of the chart as a table (period, kWh, cost, measured time) – tab-separated, e.g. for Excel."
   },
   "power.hint": {
-    "de": "Mit der Maus über einen Balken: seine Werte. CPU und Grafikkarte werden gemessen, der übrige PC ist geschätzt (Einstellungen auf der Toolbox-Seite, ⚙).",
-    "en": "Hover over a bar for its values. CPU and graphics card are measured, the rest of the PC is estimated (settings on the Toolbox page, ⚙)."
+    "de": "Mit der Maus über einen Balken: seine Werte. CPU und Grafikkarte werden gemessen, der übrige PC ist geschätzt (wie, steht in den Einstellungen unter „Strom“).",
+    "en": "Hover over a bar for its values. CPU and graphics card are measured, the rest of the PC is estimated (the settings say how, under “Power”)."
   },
   "power.tile.now": {
     "de": "Jetzt",
@@ -708,16 +712,16 @@
     "en": "since {time}"
   },
   "power.note.off": {
-    "de": "Das Mitschreiben ist aus, darum bleibt das Diagramm leer. Schalte „Stromverbrauch mitschreiben“ auf der Toolbox-Seite ein (⚙ oben rechts) – ab dann wird der Verbrauch zusammengezählt, solange der Hardware Monitor läuft.",
-    "en": "Logging is off, so the chart stays empty. Switch on \"Log power consumption\" on the Toolbox page (⚙ at the top right) – from then on the consumption is added up while the Hardware Monitor runs."
+    "de": "Die Aufzeichnung ist aus, darum bleibt das Diagramm leer. Schalte in den Einstellungen unter „Strom“ den Schalter „Stromverbrauch aufzeichnen“ ein – ab dann wird der Verbrauch zusammengezählt, solange der Hardware Monitor läuft.",
+    "en": "Logging is off, so the chart stays empty. In the settings, under “Power”, switch on “Log power consumption” – from then on the consumption is added up while the Hardware Monitor runs."
   },
   "power.note.empty": {
     "de": "Das Mitschreiben ist an – die ersten Werte erscheinen in wenigen Sekunden im Diagramm.",
     "en": "Logging is on – the first values appear in the chart within a few seconds."
   },
   "power.note.on": {
-    "de": "Mitgeschrieben seit {since}, solange der Hardware Monitor läuft: CPU und Grafikkarte gemessen, der übrige PC geschätzt (die Toolbox-Seite erklärt, wie).",
-    "en": "Logged since {since} while the Hardware Monitor runs: CPU and graphics card measured, the rest of the PC estimated (the Toolbox page explains how)."
+    "de": "Mitgeschrieben seit {since}, solange der Hardware Monitor läuft: CPU und Grafikkarte gemessen, der übrige PC geschätzt (die Einstellungen erklären, wie).",
+    "en": "Logged since {since} while the Hardware Monitor runs: CPU and graphics card measured, the rest of the PC estimated (the settings explain how)."
   },
   "power.note.minutes": {
     "de": "Pro Minute die durchschnittliche Leistung. Der Hardware Monitor hebt die letzte Stunde auch über einen Neustart auf; Minuten, in denen er nicht lief, bleiben leer.",
@@ -904,8 +908,8 @@
     "en": "Measured by {name}: everything on the plug draws {watts} W right now. Of it CPU + graphics card {cpu_gpu} W (measured by their sensors); everything else – motherboard, RAM, fans, power supply, monitor, speakers … – {rest} W."
   },
   "power.help.plug_none": {
-    "de": "Die Steckdose antwortet gerade nicht – ist sie an und im Heimnetz? Mehr zeigt die Toolbox-Seite.",
-    "en": "The plug doesn't answer right now – is it on and in the home network? The Toolbox page shows more."
+    "de": "Die Steckdose antwortet gerade nicht – ist sie an und im Heimnetz? Mehr steht in den Einstellungen unter „Strom“.",
+    "en": "The plug doesn't answer right now – is it on and in the home network? The settings say more, under “Power”."
   },
   "power.note.plug_empty": {
     "de": "Die Steckdose ist an – die ersten Werte erscheinen innerhalb einer Minute im Diagramm.",
@@ -998,6 +1002,10 @@
   "fans.state.error": {
     "de": "lässt sich nicht steuern – zurückgegeben",
     "en": "can't be controlled – handed back"
+  },
+  "fans.state.too_hot": {
+    "de": "PC viel zu heiß – zurückgegeben, bis er abgekühlt ist",
+    "en": "PC far too hot – handed back until it has cooled down"
   },
   "fans.point.help": {
     "de": "Punkt: {temp} °C → {pct} %. Ziehen zum Verschieben, Rechtsklick zum Entfernen.",
@@ -2016,8 +2024,8 @@
     "en": "Reading hardware data …"
   },
   "hw.no_data": {
-    "de": "Keine Hardwaredaten gefunden (Details in data\\logs\\hardware_monitor.log).",
-    "en": "No hardware data found (details in data\\logs\\hardware_monitor.log)."
+    "de": "Keine Hardwaredaten gefunden (Details im Protokoll).",
+    "en": "No hardware data found (details in the log)."
   },
   "hw.text.header": {
     "de": "Hardwaredaten von {pc} – Stand {date}",
@@ -2324,8 +2332,8 @@
     "en": "USB device"
   },
   "window.no_monitor": {
-    "de": "Der Monitor liefert keine Werte. Läuft der Hardware Monitor, und ist er eingerichtet? Beides zeigt seine Seite in der Toolbox.",
-    "en": "The monitor sends no values. Is the Hardware Monitor running, and is it set up? Its page in the Toolbox shows both."
+    "de": "Der Monitor liefert keine Werte. Läuft der Hardware Monitor, und ist er eingerichtet? Beides zeigen seine Einstellungen.",
+    "en": "The monitor sends no values. Is the Hardware Monitor running, and is it set up? Its settings show both."
   },
   "tab.overview": {
     "de": "Übersicht",
@@ -2536,8 +2544,8 @@
     "en": "Min and max of the drive temperatures start again from now."
   },
   "ov.old_monitor": {
-    "de": "Der laufende Monitor ist noch die vorige Version – nach seinem Neustart erscheint hier die Übersicht (Toolbox: Hardware Monitor neu starten).",
-    "en": "The running monitor is still the previous version – the overview appears here after it restarts (Toolbox: restart the Hardware Monitor)."
+    "de": "Der laufende Monitor ist noch die vorige Version – beende den Hardware Monitor und starte ihn neu, dann erscheint hier die Übersicht.",
+    "en": "The running monitor is still the previous version – quit the Hardware Monitor and start it again, then the overview appears here."
   },
   "section.load_clock": {
     "de": "Last & Takt",

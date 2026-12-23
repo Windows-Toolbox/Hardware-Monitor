@@ -166,6 +166,7 @@ fn mode_text(fan: &Fan, cfg: &Config) -> String {
         Some("hot") => Some(t!("fans.state.hot")),
         Some("no_temperature") => Some(t!("fans.state.no_temperature")),
         Some("error") => Some(t!("fans.state.error")),
+        Some("too_hot") => Some(t!("fans.state.too_hot")),
         _ => None,
     };
     let text = if cfg.mode == "curve" {

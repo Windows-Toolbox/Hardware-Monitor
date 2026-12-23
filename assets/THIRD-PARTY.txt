@@ -1,0 +1,4 @@
+Not in this download, but installed by "Set up" on the program's page, each unchanged from its own makers:
+
+  LibreHardwareMonitor  –  MPL-2.0  –  https://github.com/LibreHardwareMonitor/LibreHardwareMonitor
+  PawnIO (driver)  –  licence and source at its project  –  https://pawnio.eu

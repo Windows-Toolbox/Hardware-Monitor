@@ -11,6 +11,9 @@
 //!   - At or above the red limit of the traffic light (gpu_hot_temp / cpu_hot_temp) a controlled fan runs at 100 %.
 //!   - No temperature (sensor gone) or an error → the fan is handed back to the card or the BIOS.
 //!   - When the monitor ends – or crashes – the bridge loses its connection and hands every fan back itself.
+//!   - The last resort is the bridge's own: far above the red limits it hands every fan back by itself and refuses to set
+//!     any (`TOO_HOT`, bridge\Emergency.cs) – in case this program hangs or its curve is far too low. The controller then
+//!     leaves the fans alone and asks again every TRY_AGAIN.
 //!   - Hysteresis: a fan only slows down again once the temperature has dropped HYSTERESIS °C below the value at
 //!     which it was last sped up – otherwise it would hum up and down with every degree. Only on a curve, and only
 //!     while its settings stay the same: a value the user sets (fixed, or a changed curve) counts at once.
@@ -30,6 +33,10 @@ pub const INTERVAL: Duration = Duration::from_secs(2);
 const HYSTERESIS: f64 = 3.0;
 /// Set the speed again anyway – after sleep the driver may have taken over again.
 const REAPPLY: Duration = Duration::from_secs(30);
+/// The start of the bridge's answer while it has handed the fans back because of the heat (`TooHot` in LhmBridge.cs).
+pub const TOO_HOT: &str = "too hot: ";
+/// After such an answer: the next try. The bridge itself waits until it has cooled down for a minute.
+const TRY_AGAIN: Duration = Duration::from_secs(30);
 pub const MAX_POINTS: usize = 8;
 /// "Boost": a fan at 100 % this long – to hear which one it is.
 pub const BOOST: Duration = Duration::from_secs(5);
@@ -132,7 +139,7 @@ pub struct State {
     /// The temperature at which `pct` was chosen – the reference of the hysteresis.
     temp: Option<f64>,
     time: Option<Instant>,
-    /// "hot", "no_temperature", "error", "boost", "check".
+    /// "hot", "no_temperature", "error", "boost", "check", "too_hot" (the bridge has taken the fans back).
     pub note: Option<String>,
     /// The settings `pct` was chosen with – changed ones are no case for the hysteresis.
     config: Option<Config>,
@@ -188,6 +195,8 @@ pub struct Controller {
     checks: HashMap<String, Check>,
     /// The last check of each header.
     pub results: HashMap<String, CheckResult>,
+    /// The bridge has handed every fan back because of the heat: not asked again before this.
+    refused: Option<Instant>,
 }
 
 impl Controller {
@@ -267,6 +276,10 @@ impl Controller {
                     check.since = Some(now);
                     *state = State { software: true, pct: Some(pct), temp: None, time: Some(now), note: Some("check".into()), config: None };
                 }
+                Err(e) if e.starts_with(TOO_HOT) => {
+                    self.handed_back(&e, now);
+                    return false;
+                }
                 Err(e) => {
                     kit::app::log(&format!("fan {} could not be checked: {e}", item.name));
                     self.checks.remove(&item.id);
@@ -279,11 +292,55 @@ impl Controller {
         true
     }
 
+    /// The bridge has handed every fan back, not only the one just asked for: nothing is ours any more, and a boost or a
+    /// check is over.
+    fn handed_back(&mut self, why: &str, now: Instant) {
+        if self.refused.is_none() {
+            kit::app::log(&format!("fan control: the bridge has handed every fan back – {why}"));
+        }
+        self.refused = Some(now + TRY_AGAIN);
+        self.boosts.clear();
+        self.checks.clear();
+        self.state.clear();
+    }
+
+    /// Until the next try: what the page and the window say of each fan.
+    fn wait_for_the_bridge(&mut self, config: &Map<String, Value>) {
+        self.boosts.clear();
+        self.checks.clear();
+        for item in &self.items {
+            let auto = Config::from_settings(&item.kind, config.get(&item.id)).mode == "auto";
+            let note = (!auto).then(|| "too_hot".to_string());
+            self.state.insert(item.id.clone(), State { note, ..State::default() });
+        }
+    }
+
     /// Adjusts all fans. `temps`: (cpu, gpu) – `None` = unknown.
     pub fn apply(&mut self, fans: &mut dyn Fans, config: &Map<String, Value>, temps: (Option<f64>, Option<f64>), hot: Hot, now: Instant) {
+        if self.refused.is_some_and(|until| now < until) {
+            return self.wait_for_the_bridge(config);
+        }
+        self.adjust(fans, config, temps, hot, now);
+        match self.refused {
+            Some(until) if now < until => self.wait_for_the_bridge(config),
+            // Asked again, and not refused.
+            Some(_) => {
+                kit::app::log("fan control: the bridge lets the fans be set again");
+                self.refused = None;
+            }
+            None => {}
+        }
+    }
+
+    fn adjust(&mut self, fans: &mut dyn Fans, config: &Map<String, Value>, temps: (Option<f64>, Option<f64>), hot: Hot, now: Instant) {
+        // At a red limit each round: the bridge may have taken the fans back in the meantime, and only its answer says so.
+        let reapply = if source_temp("max", temps, hot).1 { INTERVAL } else { REAPPLY };
         for item in self.items.clone() {
             if self.run_check(fans, &item, now) {
                 continue;
+            }
+            if self.refused.is_some_and(|until| now < until) {
+                return;
             }
             let floor = self.floor(&item);
             let c = Config::from_settings(&item.kind, config.get(&item.id));
@@ -297,6 +354,7 @@ impl Controller {
                             kit::app::log(&format!("fan control: {} boosted ({pct} %)", item.name));
                             *state = State { software: true, pct: Some(pct), temp: None, time: Some(now), note: Some("boost".into()), config: None };
                         }
+                        Err(e) if e.starts_with(TOO_HOT) => return self.handed_back(&e, now),
                         Err(e) => {
                             kit::app::log(&format!("fan {} could not be boosted: {e}", item.name));
                             self.boosts.remove(&item.id);
@@ -346,7 +404,7 @@ impl Controller {
                 target = last; // not slower yet
             }
             let changed = Some(target) != last;
-            let due = state.time.is_none_or(|t| now.duration_since(t) >= REAPPLY);
+            let due = state.time.is_none_or(|t| now.duration_since(t) >= reapply);
             if changed || !state.software || due {
                 let reference = if changed || state.temp.is_none() { temp } else { state.temp.unwrap_or(temp) };
                 match fans.set(&item.control_ids, target) {
@@ -356,6 +414,7 @@ impl Controller {
                         }
                         *state = State { software: true, pct: Some(target), temp: Some(reference), time: Some(now), note: state.note.clone(), config: Some(c.clone()) };
                     }
+                    Err(e) if e.starts_with(TOO_HOT) => return self.handed_back(&e, now),
                     Err(e) => {
                         kit::app::log(&format!("fan {} could not be set to {target} %: {e}", item.name));
                         release(fans, &item, state);
@@ -443,12 +502,18 @@ mod tests {
         set: Vec<(Vec<String>, f64)>,
         released: Vec<Vec<String>>,
         fail: bool,
+        too_hot: bool,
+        asked: u32,
     }
 
     impl Fans for Fake {
         fn set(&mut self, ids: &[String], pct: f64) -> Result<(), String> {
+            self.asked += 1;
             if self.fail {
                 return Err("no".into());
+            }
+            if self.too_hot {
+                return Err(format!("{TOO_HOT}processor 101 °C"));
             }
             self.set.push((ids.to_vec(), pct));
             Ok(())
@@ -632,6 +697,43 @@ mod tests {
         // Turning again: fine, and told again should it stop once more.
         assert_eq!(w.watch(&items, &pumps, &speeds(2900.0, 0.0)), (vec![], vec![]));
         assert!(w.warned.is_empty());
+    }
+
+    #[test]
+    fn the_bridge_takes_the_fans_back_and_is_not_fought() {
+        assert!(include_str!("../bridge/LhmBridge.cs").contains(&format!("TooHot = \"{TOO_HOT}\"")), "the same words on both sides");
+        let mut c = Controller { items: vec![gpu(), header(2), header(3)], ..Default::default() };
+        let mut fake = Fake::default();
+        let mut cfg = config(json!({"mode": "fixed", "fixed": 40}));
+        cfg.insert("/lpc/c/2".into(), json!({"mode": "fixed", "fixed": 40}));
+        let (t0, hot, warm, much) = (Instant::now(), (90.0, 83.0), (Some(60.0), Some(60.0)), (Some(101.0), Some(60.0)));
+        c.apply(&mut fake, &cfg, warm, hot, t0);
+        assert_eq!(fake.asked, 2);
+        // Too hot: the bridge has taken them back. The next round finds out, although no speed changes for the card's.
+        fake.too_hot = true;
+        c.boost("/lpc/c/3", t0);
+        c.apply(&mut fake, &cfg, much, hot, t0 + INTERVAL);
+        assert_eq!(fake.asked, 3, "one refusal is enough for all");
+        let note = |c: &Controller, id: &str| c.state[id].note.clone();
+        assert_eq!((note(&c, "/gpu-nvidia/0").as_deref(), note(&c, "/lpc/c/2").as_deref(), note(&c, "/lpc/c/3")), (Some("too_hot"), Some("too_hot"), None));
+        assert!(c.state.values().all(|s| !s.software) && fake.released.is_empty(), "nothing is ours, nothing to hand back");
+        // Left alone, then asked once.
+        for n in 2..16 {
+            c.apply(&mut fake, &cfg, much, hot, t0 + INTERVAL * n);
+        }
+        assert_eq!(fake.asked, 3);
+        c.apply(&mut fake, &cfg, much, hot, t0 + INTERVAL + TRY_AGAIN);
+        assert_eq!((fake.asked, note(&c, "/lpc/c/2").as_deref()), (4, Some("too_hot")));
+        // Cooled down: the bridge takes them again, and the fans run as set.
+        fake.too_hot = false;
+        c.apply(&mut fake, &cfg, warm, hot, t0 + INTERVAL + TRY_AGAIN * 2);
+        assert_eq!((fake.asked, note(&c, "/lpc/c/2"), c.state["/lpc/c/2"].pct), (6, None, Some(40.0)));
+        assert!(c.refused.is_none());
+        // A check is refused in the same way, and is over.
+        fake.too_hot = true;
+        c.check("/lpc/c/3");
+        c.apply(&mut fake, &cfg, warm, hot, t0 + INTERVAL * 2 + TRY_AGAIN * 2);
+        assert!(!c.checking("/lpc/c/3") && c.state.values().all(|s| !s.software));
     }
 
     #[test]

@@ -10,6 +10,8 @@
 //                                                   later ones add groups in the background (the RAM takes ~8 s)
 //   {"cmd":"read","types":["Cpu",…]}               values of these hardware types (missing = all), each updated
 //   {"cmd":"set_fan","ids":["/…/control/0"],"pct":50}   take the fans of these Control sensors over
+//                                                   – refused with an error that begins with "too hot: " while the
+//                                                   bridge has handed them back by itself (see below)
 //   {"cmd":"release","ids":[…]}                    hand them back to the board / graphics card
 //   {"cmd":"drives"}                               drive health through DiskInfoToolkit (the library LHM uses)
 //   {"cmd":"pm_table"}                             the Ryzen SMU's PM table (limits and values of PPT, TDC, EDC …):
@@ -27,15 +29,25 @@
 // JSON object on stdout, then it ends. The detail window runs it for its tab "Hardware data"; what the values mean
 // is worked out there (hardware_data.rs).
 //
-// When the connection closes – for whatever reason – every fan it set goes back to automatic and LHM is closed.
-// Nobody connecting within a minute after the start ends it too.
+// Fans that were set go back to the board's or the card's automatic control:
+//   - when the connection closes, for whatever reason, and before LHM is closed;
+//   - when the processor or the graphics card gets far too hot although a program controls the fans (it hangs, or sets
+//     them too low): then all of them, and "set_fan" is refused until it has cooled down or there is a new connection
+//     – a new connection is a new bridge (Emergency.cs has the limits, `Session.Guard` does it);
+//   - when a command or the guard hangs in LHM or a driver, before the monitor ends the bridge for it;
+//   - when the bridge crashes.
+// Only a bridge ended from outside (Task Manager) cannot do it: its fans keep their speed until Windows restarts. So
+// kit::setup ends it only after the monitor has handed the fans back.
+// Nobody connecting within a minute after the start ends the bridge too.
 //
-// Built by build.ps1 with the csc.exe that is part of Windows (.NET Framework 4, C# 5).
+// Built by build.ps1 with the csc.exe that is part of Windows (.NET Framework 4, C# 5), together with Emergency.cs.
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.IO.Pipes;
+using System.Linq;
 using System.Management;
 using System.Reflection;
 using System.Runtime.CompilerServices;
@@ -56,6 +68,9 @@ static class Bridge
     const int ConnectWait = 60000;
 
     static string LhmDir;
+
+    [DllImport("kernel32.dll")]
+    static extern bool SetProcessShutdownParameters(uint level, uint flags);
 
     static int Main(string[] args)
     {
@@ -88,6 +103,11 @@ static class Bridge
             if (!waiting.AsyncWaitHandle.WaitOne(ConnectWait)) return 2;
             pipe.EndWaitForConnection(waiting);
             var session = new Session();
+            // A crash on any thread: Windows ends the process without running the `finally` below.
+            AppDomain.CurrentDomain.UnhandledException += (sender, e) => session.HandBack(1000);
+            // When the user signs out, Windows ends this one after the monitor (which has 0x280, like every program): the
+            // monitor hands the fans back over this pipe.
+            SetProcessShutdownParameters(0x180, 0);
             try
             {
                 var reader = new StreamReader(pipe, new UTF8Encoding(false));
@@ -102,7 +122,8 @@ static class Bridge
                     writer.WriteLine(answer);
                 }
             }
-            catch (IOException) { }
+            // Any error, not only a broken pipe: one that nobody catches would skip the `finally`.
+            catch (Exception) { }
             finally
             {
                 session.Close();
@@ -120,8 +141,35 @@ class Session
     volatile bool opening;
     readonly PmTable pmTable = new PmTable();
     readonly Fps fps = new Fps();
-    readonly HashSet<string> taken = new HashSet<string>();
-    readonly object fans = new object();
+
+    // The start of the error while the bridge has handed the fans back because of the heat (fans.rs `TOO_HOT`).
+    const string TooHot = "too hot: ";
+    // The guard looks this often while fans are controlled …
+    const int GuardEvery = 5000;
+    // … and reads the processor and the graphics cards itself only if nobody has done so in this time.
+    static readonly long Fresh = 3 * Stopwatch.Frequency;
+    // A command that is still running at this many looks after the first one that saw it hangs: 15 to 20 s. The monitor
+    // ends the bridge after 30 s (bridge.rs `ANSWER_WAIT`), and then nobody could hand the fans back any more.
+    const int HangsAfter = 3;
+    // The same for the guard: a command that waits this long for it.
+    const int GuardHangs = 15000;
+
+    // LHM is made for one thread at a time: the commands and the guard hold this while they use it. (Not the second
+    // "open", which adds groups for seconds – LHM itself takes care of that.)
+    readonly object lhm = new object();
+    // The controlled fans: the Control sensor's id and the control itself, so that handing them back needs no search
+    // through the hardware, and no lock if it must do without one.
+    readonly ConcurrentDictionary<string, IControl> taken = new ConcurrentDictionary<string, IControl>();
+    // When each processor and graphics card was read last (Stopwatch ticks), by id. Under `lhm`, like the two below.
+    readonly Dictionary<string, long> read = new Dictionary<string, long>();
+    Emergency.State heat;
+    string why;
+    // The guard's timer, while it is needed. Under a lock of its own: a command that hangs with `lhm` must not stop it.
+    readonly object guarding = new object();
+    Timer guard;
+    // The command at work (its number, 0 = none), and the guard's looks at the same one.
+    volatile int running;
+    int commands, seen, looks;
 
     public static Dictionary<string, object> Error(string message)
     {
@@ -135,20 +183,40 @@ class Session
 
     public string Handle(string line)
     {
+        running = ++commands;
+        try { return Answer(line); }
+        finally { running = 0; }
+    }
+
+    string Answer(string line)
+    {
         var command = Json.Deserialize<Dictionary<string, object>>(line);
         object cmd;
         command.TryGetValue("cmd", out cmd);
         switch (cmd as string)
         {
             case "open": return Json.Serialize(Open(Strings(command, "groups")));
-            case "read": return Json.Serialize(Read(command.ContainsKey("types") ? new HashSet<string>(Strings(command, "types")) : null));
-            case "set_fan": return Json.Serialize(SetFan(Strings(command, "ids"), Convert.ToSingle(command["pct"])));
-            case "release": return Json.Serialize(Release(Strings(command, "ids")));
+            case "read": return Json.Serialize(WithLhm(() => Read(command.ContainsKey("types") ? new HashSet<string>(Strings(command, "types")) : null)));
+            case "set_fan": return Json.Serialize(WithLhm(() => SetFan(Strings(command, "ids"), Convert.ToSingle(command["pct"]))));
+            case "release": return Json.Serialize(WithLhm(() => Release(Strings(command, "ids"))));
             case "drives": return Json.Serialize(Drives.Read());
-            case "pm_table": return Json.Serialize(pc == null ? Error("not open") : pmTable.Read(pc));
+            case "pm_table": return Json.Serialize(WithLhm(() => pc == null ? Error("not open") : pmTable.Read(pc)));
             case "fps": return Json.Serialize(command.ContainsKey("on") && Convert.ToBoolean(command["on"]) ? fps.Read() : fps.Stop());
             default: return Json.Serialize(Error("unknown command: " + cmd));
         }
+    }
+
+    // Alone with LHM. If the guard does not let go of it, the guard itself hangs in a driver and can watch over nothing any
+    // more: then this thread hands the fans back.
+    Dictionary<string, object> WithLhm(Func<Dictionary<string, object>> work)
+    {
+        if (!Monitor.TryEnter(lhm, GuardHangs))
+        {
+            HandBack(0);
+            Environment.Exit(3);
+        }
+        try { return work(); }
+        finally { Monitor.Exit(lhm); }
     }
 
     static List<string> Strings(Dictionary<string, object> command, string key)
@@ -217,7 +285,7 @@ class Session
                 if (types != null && !types.Contains(top.HardwareType.ToString())) continue;
                 foreach (var hw in Walk(top))
                 {
-                    hw.Update();
+                    Update(hw);
                     var sensors = new List<object>();
                     foreach (var s in hw.Sensors)
                     {
@@ -250,53 +318,196 @@ class Session
 
     Dictionary<string, object> SetFan(List<string> ids, float pct)
     {
+        if (heat.HandedBack) return Error(TooHot + why);
         var controls = Controls(ids);
         if (controls.Count != ids.Count) return Error("not every fan control was found");
-        lock (fans)
+        try
         {
             foreach (var c in controls)
             {
                 float value = Math.Max(c.MinSoftwareValue, Math.Min(c.MaxSoftwareValue, pct));
-                taken.Add(c.Sensor.Identifier.ToString());
+                taken[c.Sensor.Identifier.ToString()] = c;
                 c.SetSoftware(value);
             }
+        }
+        finally
+        {
+            // Also if one of them failed: the others are set.
+            lock (guarding)
+                if (guard == null && taken.Count > 0) guard = new Timer(Guard, null, GuardEvery, Timeout.Infinite);
         }
         return Ok();
     }
 
     Dictionary<string, object> Release(List<string> ids)
     {
-        lock (fans)
-        {
-            foreach (var c in Controls(ids))
-            {
-                c.SetDefault();
-                taken.Remove(c.Sensor.Identifier.ToString());
-            }
-        }
+        Back(Controls(ids));
         return Ok();
     }
 
-    // The connection is gone: every fan back, then LHM closed (that also hands back what is left).
-    public void Close()
+    // Hands these back. LHM waits only 10 ms for the bus of the motherboard's fan chip and then does nothing, without a
+    // word, and HWiNFO and others use that bus too. So this takes the mutex they share first: LHM, on the same thread, then
+    // always gets it.
+    void Back(IEnumerable<IControl> controls)
     {
-        try { fps.Stop(); } catch (Exception) { }
-        try { pmTable.Close(); } catch (Exception) { }
-        if (pc == null) return;
+        Mutex bus = null;
+        bool held = false;
         try
         {
-            lock (fans)
+            try
             {
-                foreach (var c in Controls(new List<string>(taken)))
-                    try { c.SetDefault(); } catch (Exception) { }
-                taken.Clear();
+                bus = Mutex.OpenExisting("Global\\Access_ISABUS.HTP.Method");
+                held = bus.WaitOne(2000);
+            }
+            catch (AbandonedMutexException) { held = true; }
+            catch (Exception) { }
+            // The graphics card last: if its driver hangs, the board's fans are back already.
+            foreach (var c in controls.OrderBy(x => x.Sensor.Identifier.ToString().StartsWith("/gpu")))
+            {
+                // One that fails must not keep the others from it.
+                try { c.SetDefault(); } catch (Exception) { }
+                IControl gone;
+                taken.TryRemove(c.Sensor.Identifier.ToString(), out gone);
             }
         }
         finally
         {
+            if (held) bus.ReleaseMutex();
+            if (bus != null) bus.Dispose();
+        }
+    }
+
+    // Every controlled fan back. Waits at most `wait` ms for a command that uses LHM, then does without: one that hangs
+    // must not be able to prevent it.
+    public void HandBack(int wait)
+    {
+        bool mine = Monitor.TryEnter(lhm, wait);
+        try { Back(taken.Values); }
+        finally { if (mine) Monitor.Exit(lhm); }
+    }
+
+    // ---------- the guard: looks every few seconds while fans are controlled, or until it has cooled down ----------
+
+    // On a thread of the timer, which is set again only when a look is over: never two at a time.
+    void Guard(object nothing)
+    {
+        bool again = true;
+        try { again = Look(); }
+        catch (Exception) { }
+        lock (guarding)
+        {
+            if (guard == null) return;
+            // A fan may have been set since the look.
+            if (again || taken.Count > 0) guard.Change(GuardEvery, Timeout.Infinite);
+            else { guard.Dispose(); guard = null; }
+        }
+    }
+
+    // True: look again.
+    bool Look()
+    {
+        int now = running;
+        looks = now != 0 && now == seen ? looks + 1 : 0;
+        seen = now;
+        if (looks >= HangsAfter && taken.Count > 0)
+        {
+            HandBack(500);
+            // The monitor finds the connection gone and starts a new bridge, as after a crash.
+            Environment.Exit(3);
+        }
+        // A command is reading at the moment: next time.
+        if (!Monitor.TryEnter(lhm)) return true;
+        try
+        {
+            if (taken.Count == 0 && !heat.HandedBack)
+            {
+                heat = new Emergency.State();
+                return false;
+            }
+            float? cpu, gpu;
+            Temperatures(out cpu, out gpu);
+            bool before = heat.HandedBack;
+            heat = Emergency.Next(heat, cpu, gpu);
+            if (heat.HandedBack && !before)
+            {
+                why = string.Format("processor {0} °C, graphics card {1} °C – every fan is back with the board and the card until it has cooled down", Whole(cpu), Whole(gpu));
+                HandBack(0);
+            }
+            return true;
+        }
+        finally { Monitor.Exit(lhm); }
+    }
+
+    static string Whole(float? value)
+    {
+        return value.HasValue ? Math.Round(value.Value).ToString() : "?";
+    }
+
+    void Update(IHardware hw)
+    {
+        hw.Update();
+        if (Temperature(hw) != null) read[hw.Identifier.ToString()] = Stopwatch.GetTimestamp();
+    }
+
+    // The sensors that count, the first that exists: the same as in sensors.rs, and "Core (Tdie)" for the processors whose
+    // Tctl is higher than their temperature. null: neither a processor nor a graphics card.
+    static string[] Temperature(IHardware hw)
+    {
+        switch (hw.HardwareType)
+        {
+            case HardwareType.Cpu: return new[] { "Core (Tdie)", "Core (Tctl/Tdie)", "CPU Package", "Core Max", "Core Average" };
+            case HardwareType.GpuNvidia:
+            case HardwareType.GpuAmd:
+            case HardwareType.GpuIntel: return new[] { "GPU Core" };
+            default: return null;
+        }
+    }
+
+    // The hottest processor and the hottest graphics card. The monitor reads the processor every 2 s while it controls
+    // fans; that value is taken, so that its power and load (worked out from one reading to the next) stay right.
+    void Temperatures(out float? cpu, out float? gpu)
+    {
+        cpu = gpu = null;
+        foreach (var hw in All())
+        {
+            string[] names = Temperature(hw);
+            if (names == null) continue;
+            long last;
+            if (!read.TryGetValue(hw.Identifier.ToString(), out last) || Stopwatch.GetTimestamp() - last > Fresh)
+                try { Update(hw); } catch (Exception) { continue; }
+            float? value = null;
+            foreach (string name in names)
+            {
+                foreach (var s in hw.Sensors)
+                    if (value == null && s.SensorType == SensorType.Temperature && s.Name == name) value = s.Value;
+                if (value != null) break;
+            }
+            if (value == null) continue;
+            if (hw.HardwareType == HardwareType.Cpu) cpu = cpu == null ? value : Math.Max(cpu.Value, value.Value);
+            else gpu = gpu == null ? value : Math.Max(gpu.Value, value.Value);
+        }
+    }
+
+    // The connection is gone: first every fan back, then the rest is closed (LHM hands back once more what it set).
+    public void Close()
+    {
+        HandBack(5000);
+        lock (guarding)
+        {
+            if (guard != null) guard.Dispose();
+            guard = null;
+        }
+        try { fps.Stop(); } catch (Exception) { }
+        // The guard hangs with it: nothing left to do, the process ends without closing LHM.
+        if (!Monitor.TryEnter(lhm, 5000)) return;
+        try
+        {
+            try { pmTable.Close(); } catch (Exception) { }
+            if (pc == null) return;
             pc.Close();
             pc = null;
         }
+        finally { Monitor.Exit(lhm); }
     }
 }
 

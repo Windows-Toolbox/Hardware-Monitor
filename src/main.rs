@@ -51,8 +51,6 @@ use serde_json::{Map, Value};
 
 /// The Python version kept fan curves and the window's place in this file; taken over once.
 const OLD_FILE: &str = "hardware_monitor.json";
-/// A second click on "Delete" within this time deletes.
-const CONFIRM: Duration = Duration::from_secs(8);
 
 const ICON_RATES: [f64; 4] = [1.0, 2.0, 5.0, 10.0];
 const POPUP_RATES: [f64; 4] = [0.5, 1.0, 2.0, 5.0];
@@ -105,6 +103,8 @@ pub struct Settings {
     pub cpu_fans: Vec<String>,
     /// The headers marked as pumps there: never below `fans::PUMP_MIN`, not checked, an alarm when they stop.
     pub pumps: Vec<String>,
+    /// A pump that stops opens a message in front of everything else – off by default; the status line says it anyway.
+    pub pump_alarm: bool,
     /// The detail window's size and place: "WxH+X+Y" in pixels, or "".
     pub window: String,
 }
@@ -138,6 +138,7 @@ impl Default for Settings {
             fan_names: BTreeMap::new(),
             cpu_fans: vec![],
             pumps: vec![],
+            pump_alarm: false,
             window: String::new(),
         }
     }
@@ -256,8 +257,6 @@ struct Monitor {
     orders: Vec<Order>,
     /// The workers are at work.
     running: bool,
-    /// The first click on "Delete" – the second one within `CONFIRM` deletes.
-    delete_asked: Option<Instant>,
     bridge: BridgeView,
     /// Each controllable fan and what the control does with it.
     fan_info: Vec<(String, fans::State)>,
@@ -265,7 +264,7 @@ struct Monitor {
     fan_boosts: Vec<String>,
     /// Headers the window asked to check ("Check", "Check all") – likewise.
     fan_checks: Vec<String>,
-    /// The names of pumps that stopped (0 rpm after turning) – for the page.
+    /// The names of pumps that stopped (0 rpm after turning) – for the status, the tray and the page.
     pumps_stopped: Vec<String>,
     /// "Delete all saved data" while the monitor runs – it holds the logs and deletes them.
     energy_delete_asked: bool,
@@ -289,7 +288,6 @@ impl Monitor {
             report: Report::starting(),
             orders: vec![],
             running: false,
-            delete_asked: None,
             bridge: BridgeView::default(),
             fan_info: vec![],
             fan_boosts: vec![],
@@ -323,19 +321,14 @@ impl Monitor {
     }
 
     /// "Set up": PawnIO, LibreHardwareMonitor and the bridge in the protected folder, the task.
-    fn setup_section(&self, p: &mut Builder) {
+    fn setup_tab(&self, p: &mut Builder) {
         let b = &self.bridge;
         p.text(t!("page.setup.text", folder = setup::protected_dir(bridge::ID).display(), task = setup::task_name(bridge::ID)));
-        match &b.steps {
-            None => p.status(t!("page.setup.checking"), Health::Warn),
-            Some(steps) => {
-                for (name, done) in steps {
-                    match done {
-                        Done::Yes => p.status(t!("page.setup.there", what = name), Health::Ok),
-                        Done::No => p.status(t!("page.setup.missing", what = name), Health::Warn),
-                        Done::Outdated => p.status(t!("page.bridge.outdated", what = name), Health::Warn),
-                    }
-                }
+        for (name, done) in b.steps.iter().flatten() {
+            match done {
+                Done::Yes => p.status(t!("page.setup.there", what = name), Health::Ok),
+                Done::No => p.status(t!("page.setup.missing", what = name), Health::Warn),
+                Done::Outdated => p.status(t!("page.bridge.outdated", what = name), Health::Warn),
             }
         }
         if let Some(order) = b.busy {
@@ -354,77 +347,32 @@ impl Monitor {
         if b.busy.is_none() {
             let ready = b.ready();
             p.buttons(|x| {
-                x.button(t!("page.setup.button"), "bridge_set_up");
                 if ready {
                     x.button(t!("page.bridge.test"), "bridge_test");
+                } else {
+                    x.primary(t!("page.setup.button"), "bridge_set_up");
                 }
                 x.button(t!("page.setup.again"), "bridge_check");
                 if b.present {
-                    x.button(t!("page.bridge.remove"), "bridge_remove");
+                    x.danger(t!("page.bridge.remove"), "bridge_remove", t!("page.bridge.remove_question"));
                 }
             });
-            p.text(t!("page.bridge.pawnio"));
+            if b.present {
+                p.text(t!("page.bridge.pawnio"));
+            }
         }
     }
-}
 
-impl Program for Monitor {
-    type Settings = Settings;
-    const META: kit::Meta = kit::meta!();
-
-    fn page(&self, p: &mut Builder, s: &Settings) {
-        let r = &self.report;
-        p.section(t!("page.status"), |p| {
-            if self.running {
-                p.status(r.line(), r.health());
-                for name in &self.pumps_stopped {
-                    p.status(t!("page.pump.stopped", name = name), Health::Bad);
-                }
-                for (name, state) in &self.fan_info {
-                    let text = match (state.software, state.pct, state.note.as_deref()) {
-                        (true, _, Some("boost")) => {
-                            p.status(t!("page.fan.boost", name = name), Health::Ok);
-                            continue;
-                        }
-                        (true, _, Some("check")) => {
-                            p.status(t!("page.fan.check", name = name), Health::Ok);
-                            continue;
-                        }
-                        (true, Some(pct), Some("hot")) => t!("page.fan.hot", name = name, pct = pct),
-                        (true, Some(pct), _) => t!("page.fan.controlled", name = name, pct = pct),
-                        (_, _, Some("no_temperature")) => t!("page.fan.no_temperature", name = name),
-                        (_, _, Some("error")) => t!("page.fan.error", name = name),
-                        _ => continue,
-                    };
-                    p.status(text, if state.note.is_some() { Health::Warn } else { Health::Ok });
-                }
-            } else {
-                p.text(t!("page.stopped"));
-            }
-        });
+    fn display_tab(&self, p: &mut Builder, s: &Settings) {
         p.section(t!("page.taskbar"), |p| {
             p.text(t!("page.taskbar.text"));
             p.switch(t!("page.taskbar.switch"), "taskbar_temps");
             p.text(t!("page.taskbar.hidden"));
             p.buttons(|b| {
-                b.button(t!("page.taskbar.open"), "open_taskbar_settings");
+                b.link(t!("page.taskbar.open"), "open_taskbar_settings");
             });
         });
-        // Open until everything is there; then it only takes room.
-        if self.bridge.ready() && self.bridge.busy.is_none() {
-            p.section_closed(t!("page.setup"), |p| self.setup_section(p));
-        } else {
-            p.section(t!("page.setup"), |p| self.setup_section(p));
-        }
-        p.section(t!("page.refresh"), |p| {
-            p.text(t!("page.refresh.text"));
-            let rates = |r: &[f64]| r.iter().map(|v| (*v, format!("{} s", v.to_string().replace('.', if i18n::language() == "de" { "," } else { "." })))).collect::<Vec<_>>();
-            p.choice(t!("page.refresh.icons"), "icon_interval", &rates(&ICON_RATES));
-            p.choice(t!("page.refresh.window"), "popup_interval", &rates(&POPUP_RATES));
-            p.choice(t!("page.efficiency"), "efficiency_mode", &[("auto", t!("page.automatic")), ("on", t!("page.efficiency.on")), ("off", t!("page.efficiency.off"))]);
-            p.text(t!("page.efficiency.info"));
-        });
-        p.section(t!("page.display"), |p| {
+        p.section(t!("page.temperatures"), |p| {
             let sensors = |known: &[&str], current: &str| {
                 let mut v = vec![("auto".to_string(), t!("page.automatic"))];
                 v.extend(known.iter().map(|n| (n.to_string(), n.to_string())));
@@ -444,14 +392,26 @@ impl Program for Monitor {
             p.slider(t!("page.gpu_yellow"), "gpu_warn_temp", 40.0, (s.gpu_hot_temp.min(101) - 1) as f64, 1.0, "°C");
             p.slider(t!("page.gpu_red"), "gpu_hot_temp", (s.gpu_warn_temp.max(40) + 1) as f64, 110.0, 1.0, "°C");
         });
-        p.section(t!("page.fps"), |p| {
-            p.text(t!("page.fps.text"));
-            p.switch(t!("page.fps.switch"), "fps");
+        p.section(t!("page.refresh"), |p| {
+            p.text(t!("page.refresh.text"));
+            let rates = |r: &[f64]| r.iter().map(|v| (*v, format!("{} s", v.to_string().replace('.', if i18n::language() == "de" { "," } else { "." })))).collect::<Vec<_>>();
+            p.choice(t!("page.refresh.icons"), "icon_interval", &rates(&ICON_RATES));
+            p.choice(t!("page.refresh.window"), "popup_interval", &rates(&POPUP_RATES));
+            p.choice(t!("page.efficiency"), "efficiency_mode", &[("auto", t!("page.automatic")), ("on", t!("page.efficiency.on")), ("off", t!("page.efficiency.off"))]);
+            p.text(t!("page.efficiency.info"));
         });
         p.section(t!("page.privacy"), |p| {
             p.text(t!("page.privacy.text"));
             p.switch(t!("page.privacy.switch"), "privacy_mode");
         });
+        p.section(t!("page.fps"), |p| {
+            p.text(t!("page.fps.text"));
+            p.switch(t!("page.fps.switch"), "fps");
+        });
+    }
+
+    fn power_tab(&self, p: &mut Builder, s: &Settings) {
+        let r = &self.report;
         p.section(t!("page.power"), |p| {
             p.text(t!("page.power.text"));
             p.switch(t!("page.power.switch"), "energy_logging");
@@ -465,17 +425,9 @@ impl Program for Monitor {
             p.slider(t!("page.power.efficiency"), "energy_psu_efficiency", 50.0, 100.0, 1.0, "%");
             p.choice(t!("page.power.chart"), "power_chart", &[("bars", t!("page.power.chart.bars")), ("line", t!("page.power.chart.line"))]);
             p.text(t!("page.power.calibrate"));
-            let asked = self.delete_asked.is_some_and(|t| t.elapsed() < CONFIRM);
-            if asked {
-                p.status(t!("page.power.delete_question"), Health::Bad);
-            }
             p.buttons(|b| {
-                b.button(t!("page.power.show"), "show_power");
-                if asked {
-                    b.button(t!("page.power.delete_really"), "delete_power");
-                } else {
-                    b.button(t!("page.power.delete"), "delete_power");
-                }
+                b.primary(t!("page.power.show"), "show_power");
+                b.danger(t!("page.power.delete"), "delete_power", t!("page.power.delete_question"));
             });
         });
         p.section(t!("page.plug"), |p| {
@@ -491,27 +443,110 @@ impl Program for Monitor {
                 }
             }
         });
-        p.section(t!("page.fans"), |p| {
-            p.text(t!("page.fans.text"));
-            p.buttons(|b| {
-                b.button(t!("page.fans.show"), "show_fans");
-            });
+    }
+
+    fn fans_tab(&self, p: &mut Builder) {
+        if self.running {
+            for name in &self.pumps_stopped {
+                p.status(t!("page.pump.stopped", name = name), Health::Bad);
+            }
+        }
+        p.text(t!("page.fans.text"));
+        for (name, state) in self.fan_info.iter().filter(|_| self.running) {
+            let text = match (state.software, state.pct, state.note.as_deref()) {
+                (true, _, Some("boost")) => {
+                    p.status(t!("page.fan.boost", name = name), Health::Ok);
+                    continue;
+                }
+                (true, _, Some("check")) => {
+                    p.status(t!("page.fan.check", name = name), Health::Ok);
+                    continue;
+                }
+                (true, Some(pct), Some("hot")) => t!("page.fan.hot", name = name, pct = pct),
+                (true, Some(pct), _) => t!("page.fan.controlled", name = name, pct = pct),
+                (_, _, Some("no_temperature")) => t!("page.fan.no_temperature", name = name),
+                (_, _, Some("error")) => t!("page.fan.error", name = name),
+                (_, _, Some("too_hot")) => t!("page.fan.too_hot", name = name),
+                _ => continue,
+            };
+            p.status(text, if state.note.is_some() { Health::Warn } else { Health::Ok });
+        }
+        p.buttons(|b| {
+            b.primary(t!("page.fans.show"), "show_fans");
         });
-        p.section(t!("page.detail_window"), |p| {
-            p.text(t!("page.detail_window.text"));
-            p.buttons(|b| {
-                b.button(t!("page.open_folder"), "open_folder");
+        p.switch(t!("page.pump_alarm.switch"), "pump_alarm");
+        p.text(t!("page.pump_alarm.text"));
+    }
+
+    /// The status line, here and in the tray: a stopped pump before everything else.
+    fn line(&self) -> String {
+        let pumps = self.pumps_stopped.iter().map(|name| t!("page.pump.stopped", name = name));
+        pumps.chain([self.report.line()]).collect::<Vec<_>>().join("  ·  ")
+    }
+
+    fn health(&self) -> Health {
+        if self.pumps_stopped.is_empty() { self.report.health() } else { Health::Bad }
+    }
+}
+
+/// The kit's own `show`, which `Monitor` replaces with its detail window: the settings, in the Toolbox or in a window of
+/// their own. A trait's default can only be reached through a type that keeps it.
+struct SettingsPage;
+
+impl Program for SettingsPage {
+    type Settings = ();
+    const META: kit::Meta = Monitor::META;
+
+    fn page(&self, _p: &mut Builder, _s: &()) {}
+
+    fn status(&self, _running: bool) -> Status {
+        Status::default()
+    }
+}
+
+/// Opens the settings – or brings them to the front.
+fn show_settings() {
+    SettingsPage.show();
+}
+
+impl Program for Monitor {
+    type Settings = Settings;
+    const META: kit::Meta = kit::meta!();
+
+    fn page(&self, p: &mut Builder, s: &Settings) {
+        // Not known for a moment after the start whether the setup is needed – and with it which tab comes first. The
+        // frame remembers the tab it starts with, so there are none until then.
+        if self.bridge.steps.is_none() {
+            return p.status(t!("page.setup.checking"), Health::Unknown);
+        }
+        let ready = self.bridge.ready();
+        if !ready {
+            p.tab("setup", t!("page.setup"), true, |p| self.setup_tab(p));
+        }
+        p.tab("display", t!("page.display"), true, |p| self.display_tab(p, s));
+        p.tab("power", t!("page.tab.power"), true, |p| self.power_tab(p, s));
+        p.tab("fans", t!("page.tab.fans"), true, |p| self.fans_tab(p));
+        if ready {
+            p.tab("setup", t!("page.setup"), false, |p| self.setup_tab(p));
+        }
+        p.tab("good", t!("page.good"), false, |p| {
+            p.section(t!("page.detail_window"), |p| {
+                p.text(t!("page.detail_window.text"));
+                p.buttons(|b| {
+                    b.link(t!("page.open_folder"), "open_folder");
+                });
             });
-        });
-        p.section(t!("page.advanced"), |p| {
+            p.section(t!("page.pc"), |p| {
+                p.text(t!("page.pc.text", folder = setup::protected_dir(bridge::ID).display(), task = setup::task_name(bridge::ID)));
+            });
             p.buttons(|b| {
-                b.button(t!("page.open_log"), "open_log").button(t!("page.open_settings_file"), "open_settings_file").button(t!("page.reset"), "reset");
+                b.danger(t!("page.reset"), "reset", t!("page.reset.question"));
             });
         });
     }
 
     fn status(&self, running: bool) -> Status {
-        if running { Status { running, state: self.report.health(), text: self.report.line() } } else { Status::default() }
+        if running { Status { running, state: self.health(), text: self.line() } } else { Status::default() }
     }
 
     fn tray(&self) -> Tray {
@@ -524,7 +559,7 @@ impl Program for Monitor {
         if self.report.phase == Phase::NotSetUp && self.bridge.busy.is_none() {
             menu.insert(0, MenuEntry { label: t!("tray.set_up"), action: "bridge_set_up".into() });
         }
-        Tray { line: self.report.line(), menu, live: self.report.live.clone() }
+        Tray { line: self.line(), menu, live: self.report.live.clone() }
     }
 
     /// The user dragged the temperature icons: the line follows their order and keeps it. Each temperature keeps its
@@ -564,11 +599,6 @@ impl Program for Monitor {
                 self.open_window(Some(if name == "show_power" { "tab.power" } else { "tab.fans" }));
             }
             "delete_power" => {
-                if !self.delete_asked.is_some_and(|t| t.elapsed() < CONFIRM) {
-                    self.delete_asked = Some(Instant::now());
-                    return None;
-                }
-                self.delete_asked = None;
                 // The running monitor holds the logs in memory – it deletes them itself.
                 if self.running {
                     self.energy_delete_asked = true;
@@ -584,12 +614,6 @@ impl Program for Monitor {
                 let file = content::file();
                 process::open(&file.parent().unwrap_or(&file).to_string_lossy());
             }
-            "open_log" => {
-                process::open(&app::data_dir().join("log.txt").to_string_lossy());
-            }
-            "open_settings_file" => {
-                process::open(&app::data_dir().join("settings.json").to_string_lossy());
-            }
             "reset" => {
                 // Everything goes back – the fan curves too (fans back to Auto) and the window's place.
                 *s = Settings::default();
@@ -601,12 +625,12 @@ impl Program for Monitor {
     }
 
     /// A second start of HardwareMonitor.exe, or "show" from the Toolbox (a click on a temperature): the detail
-    /// window while the monitor runs, else the page.
+    /// window while the monitor runs, else the settings.
     fn show(&mut self) {
         if self.running {
             self.open_window(None);
         } else {
-            app::open_in_toolbox(Self::META.id);
+            show_settings();
         }
     }
 }
@@ -626,12 +650,12 @@ fn do_orders(rt: &Runtime<Monitor>, running: Option<(&bridge::Bridge, &Value)>) 
     for order in orders {
         rt.changed();
         let result = match order {
-            Order::SetUp => Some(match setup::run(bridge::ID, &bridge::steps(), &t!("bridge.task_description")) {
+            Order::SetUp => Some(match setup::run() {
                 Ok(()) => (t!("page.bridge.set_up"), Health::Ok),
                 Err(why) => (t!("page.bridge.failed", why = why), Health::Bad),
             }),
             // PawnIO stays: other programs may use it.
-            Order::Remove => Some(match setup::remove(bridge::ID, &bridge::steps(), false) {
+            Order::Remove => Some(match setup::remove(bridge::ID) {
                 Ok(()) => (t!("page.bridge.removed"), Health::Ok),
                 Err(why) => (t!("page.bridge.failed", why = why), Health::Bad),
             }),
@@ -774,6 +798,8 @@ fn work(rt: Runtime<Monitor>) {
 
 fn main() {
     kit::texts!();
+    // What "Set up" needs admin rights for: this same exe, started with them, reads it from here.
+    setup::plan(setup::Plan { id: bridge::ID, steps: bridge::steps, description: || t!("bridge.task_description") });
     // The window role: a second process of this exe, for the detail window (`window.rs`).
     let args: Vec<String> = std::env::args().collect();
     if args.get(1).is_some_and(|a| a == link::ARGUMENT) {
@@ -788,11 +814,19 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use kit::page::Block;
 
     fn monitor(running: bool) -> Monitor {
         kit::texts!();
         kit::i18n::set_language("en");
         Monitor { running, ..Monitor::new() }
+    }
+
+    /// One whose setup is complete.
+    fn set_up(running: bool) -> Monitor {
+        let mut m = monitor(running);
+        m.bridge.steps = Some(vec![("PawnIO".into(), Done::Yes)]);
+        m
     }
 
     fn page(m: &Monitor, s: &Settings) -> String {
@@ -805,8 +839,10 @@ mod tests {
     /// Every key the page names is a field of the settings (Toolbox\DESIGN.md 13).
     #[test]
     fn page_keys_are_settings() {
-        let m = monitor(true);
-        kit::page::check_keys::<Settings>(|p| m.page(p, &Settings::default())).unwrap();
+        let m = set_up(true);
+        // With the plug on, its fields are there too.
+        let s = Settings { plug: true, ..Settings::default() };
+        kit::page::check_keys_with(&s, |p| m.page(p, &s)).unwrap();
     }
 
     #[test]
@@ -826,7 +862,6 @@ mod tests {
     fn the_page_tells_the_state() {
         let mut m = monitor(false);
         let s = Settings::default();
-        assert!(page(&m, &s).contains("Stopped"));
         assert!(page(&m, &s).contains("Checking the setup"));
         m.bridge.steps = Some(vec![("PawnIO".into(), Done::Yes), ("LibreHardwareMonitor".into(), Done::No)]);
         let text = page(&m, &s);
@@ -834,7 +869,6 @@ mod tests {
         m.running = true;
         m.report = Report { phase: Phase::Running, temps: "CPU 45 °C  ·  GPU –".into(), power_summary: Some("now ≈ 120 W".into()), ..Report::starting() };
         let text = page(&m, &s);
-        assert!(text.contains("CPU 45 °C  ·  GPU –"), "{text}");
         assert!(text.contains("now ≈ 120 W"));
         assert_eq!(m.status(true).text, "CPU 45 °C  ·  GPU –");
         assert_eq!(m.status(false), Status::default());
@@ -854,11 +888,61 @@ mod tests {
         assert_eq!(s.icon_order, ["cpu", "gpu"]);
     }
 
+    /// (id, open) of the page's tabs, in their order.
+    fn tabs(m: &Monitor) -> Vec<(String, bool)> {
+        let v = serde_json::to_value(Settings::default()).unwrap();
+        let mut b = Builder::new(&v);
+        m.page(&mut b, &Settings::default());
+        b.finish()
+            .blocks
+            .into_iter()
+            .map(|block| match block {
+                Block::Section { tab, open, .. } => (tab, open),
+                other => panic!("not in a tab: {other:?}"),
+            })
+            .collect()
+    }
+
+    /// The setup comes first while something is missing, afterwards behind what the page is there for.
     #[test]
-    fn delete_asks_first() {
-        let mut m = monitor(false);
-        let mut s = Settings::default();
-        assert_eq!(m.action("delete_power", &mut s), None);
-        assert!(page(&m, &s).contains("Really delete"));
+    fn the_setup_leads_only_while_it_is_needed() {
+        let mut m = monitor(true);
+        let tab = |id: &str, open| (id.to_string(), open);
+        m.bridge.steps = Some(vec![("PawnIO".into(), Done::Yes), ("Task".into(), Done::Outdated)]);
+        assert_eq!(tabs(&m), [tab("setup", true), tab("display", true), tab("power", true), tab("fans", true), tab("good", false)]);
+        m.bridge.steps = Some(vec![("PawnIO".into(), Done::Yes), ("Task".into(), Done::Yes)]);
+        assert_eq!(tabs(&m), [tab("display", true), tab("power", true), tab("fans", true), tab("setup", false), tab("good", false)]);
+    }
+
+    /// A stopped pump is said first, in the status and in the tray, and makes the state bad.
+    #[test]
+    fn a_stopped_pump_leads_the_status() {
+        let mut m = set_up(true);
+        m.report = Report { phase: Phase::Running, temps: "CPU 45 °C".into(), ..Report::starting() };
+        assert_eq!(m.status(true).state, Health::Ok);
+        m.pumps_stopped = vec!["AIO".into(), "Loop 2".into()];
+        let status = m.status(true);
+        assert_eq!(status.state, Health::Bad);
+        assert_eq!(status.text, "Pump “AIO” has stopped: 0 rpm!  ·  Pump “Loop 2” has stopped: 0 rpm!  ·  CPU 45 °C");
+        assert_eq!(m.tray().line, status.text);
+        assert!(page(&m, &Settings::default()).contains("Pump “AIO” has stopped"));
+        assert!(!Settings::default().pump_alarm, "the message is off by default");
+    }
+
+    /// What deletes or resets asks through the kit – and then does it at once.
+    #[test]
+    fn what_deletes_asks_first() {
+        let mut m = set_up(true);
+        m.bridge.present = true;
+        let mut s = Settings { pumps: vec!["a".into()], window: "800x600+0+0".into(), ..Settings::default() };
+        s.fan_control.insert("a".into(), Value::Null);
+        let text = page(&m, &s);
+        for (action, id) in [("delete_power", "page.power.delete_question"), ("reset", "page.reset.question"), ("bridge_remove", "page.bridge.remove_question")] {
+            let button = format!(r#""action":"{action}","look":"danger","confirm":{}"#, serde_json::to_string(&kit::i18n::text(id)).unwrap());
+            assert!(text.contains(&button), "{button}\n{text}");
+        }
+        assert!(m.action("delete_power", &mut s).is_some() && m.energy_delete_asked);
+        assert!(m.action("reset", &mut s).is_some());
+        assert_eq!(s, Settings::default());
     }
 }

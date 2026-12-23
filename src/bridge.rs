@@ -3,6 +3,7 @@
 //! (`kit::setup`); this module starts it, connects and asks it things – one JSON object per line.
 
 use std::os::windows::process::CommandExt;
+use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -24,7 +25,15 @@ const CONNECT_WAIT: Duration = Duration::from_secs(15);
 /// few. Longer means it hangs (in LHM or a driver): the taskbar and the fan control would freeze with it.
 const ANSWER_WAIT: Duration = Duration::from_secs(30);
 
-/// The pinned LibreHardwareMonitor – `lhm.json`, which `build.ps1` reads too.
+/// The SHA-256 of the `LhmBridge.exe` this program was built with. `build.ps1` compiles the bridge first and hands it over,
+/// so that "Set up" gives admin rights to exactly that file and to no other one lying beside this exe. "" without
+/// `build.ps1` (`cargo test`, `cargo build`): then only a debug build can set up.
+const EXE_SHA256: &str = match option_env!("HARDWARE_MONITOR_BRIDGE_SHA256") {
+    Some(sum) => sum,
+    None => "",
+};
+
+/// The pinned versions of LibreHardwareMonitor and PawnIO – `lhm.json`, which `build.ps1` reads too.
 fn lhm() -> Value {
     serde_json::from_str(include_str!("../lhm.json")).unwrap_or_default()
 }
@@ -34,9 +43,9 @@ pub fn steps() -> Vec<Step> {
     let lhm = lhm();
     let s = |key: &str| lhm[key].as_str().unwrap_or_default().to_string();
     vec![
-        Step::Winget { id: "namazso.PawnIO".into(), name: "PawnIO".into(), service: "PawnIO".into() },
+        Step::Winget { id: "namazso.PawnIO".into(), name: "PawnIO".into(), version: s("pawnio"), service: "PawnIO".into() },
         Step::Download { name: "LibreHardwareMonitor".into(), version: s("version"), url: s("url"), sha256: s("sha256"), into: "lhm".into() },
-        Step::Copy { file: EXE.into(), into: String::new() },
+        Step::Copy { file: EXE.into(), into: String::new(), sha256: EXE_SHA256.into() },
         Step::Task { run: EXE.into() },
     ]
 }
@@ -144,11 +153,20 @@ impl Bridge {
     }
 }
 
-/// Ends a bridge that hangs, so that the next `start` gets a new one – the task starts no second copy while one runs.
+/// Ends a bridge that hangs, so that the next `start` gets a new one – the task starts no second copy while one runs. By
+/// then it has handed the fans back by itself (`HangsAfter` in `LhmBridge.cs`).
 pub fn end() {
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    let status = Command::new("schtasks.exe").args(["/end", "/tn", &setup::task_name(ID)]).creation_flags(CREATE_NO_WINDOW).stdout(Stdio::null()).stderr(Stdio::null()).status();
+    let status = Command::new(schtasks()).args(["/end", "/tn", &setup::task_name(ID)]).creation_flags(CREATE_NO_WINDOW).stdout(Stdio::null()).stderr(Stdio::null()).status();
     kit::app::log(&format!("the bridge hung and was ended: {status:?}"));
+}
+
+/// Windows' own schtasks.exe by its full path: the name alone would first be looked for beside this exe.
+fn schtasks() -> PathBuf {
+    let mut buffer = [0u16; 300];
+    let len = unsafe { windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW(buffer.as_mut_ptr(), buffer.len() as u32) } as usize;
+    let dir = if len == 0 || len > buffer.len() { "C:\\Windows\\System32".to_string() } else { String::from_utf16_lossy(&buffer[..len]) };
+    PathBuf::from(dir).join("schtasks.exe")
 }
 
 /// The test on the page: read CPU and GPU once; a line about what came back. While the monitor runs it goes over its
@@ -223,6 +241,37 @@ mod tests {
         }
         let asked: Value = serde_json::from_str(&asked.join().unwrap()).unwrap();
         assert_eq!(asked, json!({"cmd": "read", "types": ["Cpu", "GpuNvidia", "GpuAmd", "GpuIntel"]}));
+    }
+
+    #[test]
+    fn what_set_up_installs_is_pinned() {
+        let steps = steps();
+        assert!(matches!(&steps[0], Step::Winget { version, .. } if version == "2.2.0"), "{:?}", steps[0]);
+        assert!(matches!(&steps[1], Step::Download { sha256, .. } if sha256.len() == 64), "{:?}", steps[1]);
+        // "" without build.ps1; anything else is a whole checksum.
+        assert!(matches!(&steps[2], Step::Copy { sha256, .. } if sha256.is_empty() || sha256.len() == 64), "{:?}", steps[2]);
+        assert!(schtasks().is_file() && schtasks().is_absolute());
+    }
+
+    /// The bridge's decision to take the fans away from this program (`bridge\Emergency.cs`), with its own test in C#:
+    /// compiled with the csc.exe of Windows, as `build.ps1` does with the bridge.
+    #[test]
+    fn the_bridge_hands_the_fans_back_when_it_gets_too_hot() {
+        let windows = std::env::var_os("WINDIR").map_or_else(|| PathBuf::from("C:\\Windows"), PathBuf::from);
+        let dir = std::env::temp_dir().join(format!("hm-emergency-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let exe = dir.join("EmergencyTest.exe");
+        let made = Command::new(windows.join("Microsoft.NET\\Framework64\\v4.0.30319\\csc.exe"))
+            .args(["/nologo", "/target:exe"])
+            .arg(format!("/out:{}", exe.display()))
+            .args(["bridge\\Emergency.cs", "bridge\\EmergencyTest.cs"])
+            .current_dir(env!("CARGO_MANIFEST_DIR"))
+            .output()
+            .unwrap();
+        assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stdout));
+        let run = Command::new(&exe).output().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stdout));
     }
 
     #[test]
