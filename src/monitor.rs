@@ -809,7 +809,9 @@ fn running_report(s: &Settings, cpu: Option<f64>, gpu: Option<Option<f64>>, summ
     // The line in the order of the icons in the taskbar.
     let parts: Vec<String> = s.icon_order.iter().filter(|k| LIVE.contains(&k.as_str())).filter_map(|k| of(k).map(|(value, ..)| format!("{} {}", k.to_uppercase(), shown(value)))).collect();
     let live = if s.taskbar_temps {
-        LIVE.iter().filter_map(|k| of(k)).map(|(value, warn, hot, stripe)| Live { text: value.map_or("--".to_string(), |v| format!("{v:.0}")), state: level(value, warn, hot), stripe: Some(stripe), ..Live::default() }).collect()
+        let wanted = |kind: &str| !LIVE.contains(&s.taskbar_which.as_str()) || s.taskbar_which == kind;
+        // One that is not wanted has no text: it gets no icon, and the other one keeps its own.
+        LIVE.iter().filter_map(|k| Some((k, of(k)?))).map(|(kind, (value, warn, hot, stripe))| if !wanted(kind) { Live::default() } else { Live { text: value.map_or("--".to_string(), |v| format!("{v:.0}")), state: level(value, warn, hot), stripe: Some(stripe), ..Live::default() } }).collect()
     } else {
         vec![]
     };
@@ -899,6 +901,12 @@ mod tests {
         // The line follows the order in the taskbar; the icons themselves always come CPU, GPU – each its own uid.
         assert_eq!(r.temps, "GPU 84 °C  ·  CPU 52 °C");
         assert_eq!(r.live.iter().map(|l| (l.text.as_str(), l.state, l.stripe)).collect::<Vec<_>>(), vec![("52", Health::Ok, Some(STRIPE_CPU)), ("84", Health::Bad, Some(STRIPE_GPU))]);
+        // Only one of them: the other has no text, so the GPU's number stays the second icon. The line has both.
+        for (which, texts) in [("both", ["52", "84"]), ("cpu", ["52", ""]), ("gpu", ["", "84"]), ("nonsense", ["52", "84"])] {
+            let r = running_report(&Settings { taskbar_which: which.into(), ..s.clone() }, Some(52.4), Some(Some(84.0)), String::new(), PlugView::default());
+            assert_eq!(r.live.iter().map(|l| l.text.as_str()).collect::<Vec<_>>(), texts, "{which}");
+            assert_eq!(r.temps, "GPU 84 °C  ·  CPU 52 °C");
+        }
         // Without a GPU temperature (Intel onboard graphics): only the CPU; off: no live displays.
         let r = running_report(&Settings::default(), None, None, String::new(), PlugView::default());
         assert_eq!((r.temps.as_str(), r.live.len()), ("CPU –", 0));

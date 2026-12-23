@@ -379,6 +379,14 @@
     "de": "Temperaturen in der Taskleiste",
     "en": "Temperatures in the taskbar"
   },
+  "page.taskbar.which": {
+    "de": "Welche",
+    "en": "Which"
+  },
+  "page.taskbar.both": {
+    "de": "Beide",
+    "en": "Both"
+  },
   "page.taskbar.hidden": {
     "de": "Windows 11 versteckt neue Symbole erst im Überlauf (^). So holst du sie heraus: Einstellungen → Personalisierung → Taskleiste → „Andere Infobereichssymbole“ → bei „Hardware Monitor“ die Einträge einschalten (oder die Zahlen aus dem ^ in die Taskleiste ziehen). Nach dem Verschieben des Ordners musst du das noch einmal tun.",
     "en": "Windows 11 first hides new icons in the overflow (^). To get them out: Settings → Personalisation → Taskbar → “Other system tray icons” → switch on the entries of “Hardware Monitor” (or drag the numbers out of the ^ into the taskbar). After moving the folder you have to do this again."
@@ -428,8 +436,8 @@
     "en": "No plug found on the home network – is “Modbus TCP” switched on in the Anker app? Looking again every minute."
   },
   "plug.bad_address": {
-    "de": "„{address}“ ist keine IP-Adresse wie 192.168.2.109.",
-    "en": "“{address}” is not an IP address like 192.168.2.109."
+    "de": "„{address}“ ist keine IP-Adresse wie 192.168.178.50.",
+    "en": "“{address}” is not an IP address like 192.168.178.50."
   },
   "plug.default_name": {
     "de": "Steckdose",

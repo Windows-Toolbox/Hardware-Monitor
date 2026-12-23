@@ -87,6 +87,8 @@ pub struct Settings {
     pub power_chart: String,
     /// The two temperatures as numbers next to the Toolbox's icon (DESIGN.md 6) – off by default.
     pub taskbar_temps: bool,
+    /// Which of them: "both", "cpu" or "gpu".
+    pub taskbar_which: String,
     /// Read a smart plug's measured power.
     pub plug: bool,
     /// The FPS of the game as a tile in the overview (an ETW session in the bridge while the overview is shown).
@@ -130,6 +132,7 @@ impl Default for Settings {
             energy_psu_efficiency: 87,
             power_chart: "bars".into(),
             taskbar_temps: false,
+            taskbar_which: "both".into(),
             plug: false,
             fps: false,
             plug_address: String::new(),
@@ -367,6 +370,7 @@ impl Monitor {
         p.section(t!("page.taskbar"), |p| {
             p.text(t!("page.taskbar.text"));
             p.switch(t!("page.taskbar.switch"), "taskbar_temps");
+            p.choice(t!("page.taskbar.which"), "taskbar_which", &[("both".to_string(), t!("page.taskbar.both")), ("cpu".to_string(), "CPU".to_string()), ("gpu".to_string(), "GPU".to_string())]);
             p.text(t!("page.taskbar.hidden"));
             p.buttons(|b| {
                 b.link(t!("page.taskbar.open"), "open_taskbar_settings");

@@ -4,7 +4,7 @@
 
 First public version.
 
-- CPU and GPU temperature as numbers in the taskbar, green, yellow or red.
+- CPU and GPU temperature as numbers in the taskbar, green, yellow or red – both, or only one of them.
 - A detail window with almost every value of the hardware: now, minimum, maximum, and the last hour as a curve.
 - Fan control for the graphics card and the motherboard: a curve or a fixed speed per fan, with names, groups and a check whether a
   fan follows at all.

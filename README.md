@@ -28,9 +28,24 @@ It is a small program for Windows that runs in the background, on its own or in 
 
 ## What it needs
 
-- Windows 10 or 11, 64-bit.
+- Windows 11, 64-bit. Windows 10 should work but has not been tested, nor have virtual PCs and remote desktops. If **Smart App Control**
+  is on in Windows 11, it may block the program, because it is not signed.
 - Once, admin rights: Windows hands out most sensor values only to a driver. **Set up** takes care of it (see the first steps).
 - Internet for **Set up**, and winget for it (the “App Installer”, part of Windows 11 and of an up-to-date Windows 10).
+
+## Kurz auf Deutsch
+
+Zeigt die Temperatur von Prozessor und Grafikkarte als Zahlen in der Taskleiste und fast alle anderen Werte des PCs in einem Fenster. Das Programm gibt es ganz auf Deutsch, es läuft allein oder in der
+[Windows Toolbox](https://github.com/Windows-Toolbox/Toolbox).
+
+1. In der Toolbox unter **Programme holen** Hardware Monitor wählen – oder das Zip von der
+   [Release-Seite](https://github.com/Windows-Toolbox/Hardware-Monitor/releases) laden, in einen eigenen Ordner entpacken (nicht unter *Programme*) und
+   `HardwareMonitor.exe` doppelklicken. Warnt Windows beim ersten Start: *Weitere Informationen → Trotzdem ausführen*.
+2. Auf der Seite des Programms **Einrichten** klicken. Windows fragt einmal nach Admin-Rechten, weil es die meisten Messwerte nur an einen
+   Treiber herausgibt.
+3. **Starten** und **Temperaturen in der Taskleiste** einschalten.
+
+Zum Entfernen: erst im Reiter **Einrichtung** auf **Deinstallieren** klicken, dann das Programm beenden und seinen Ordner löschen.
 
 ## First steps
 
@@ -52,6 +67,8 @@ After an update the page may ask for **Set up** once more. That happens when the
 
 ## Good to know
 
+- **Which icons:** for **Temperatures in the taskbar** you choose both, only CPU or only GPU. The switch **Icon in the taskbar** turns off
+  everything the program shows there; you then reach it through the Toolbox or with a double-click on its exe.
 - **What it can read depends on the PC.** LibreHardwareMonitor does not know every motherboard, and a laptop often shows neither fans nor
   voltages. What is not there is not shown.
 - **Fans:** only the ones you set are touched. From the red temperature limit on they run at 100 %. When the program quits or crashes,
