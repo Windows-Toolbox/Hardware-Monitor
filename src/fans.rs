@@ -381,7 +381,10 @@ impl Controller {
                 self.failed.remove(&item.id);
                 continue;
             }
-            if self.failed.get(&item.id).is_some_and(|(at, with)| *with == c && now.duration_since(*at) < TRY_AGAIN) {
+            // Not one that "Check" or "Boost" could set in the meantime: that one goes on as set.
+            if !state.software
+                && self.failed.get(&item.id).is_some_and(|(at, with)| *with == c && now.duration_since(*at) < TRY_AGAIN)
+            {
                 state.note = Some("error".into());
                 continue;
             }
@@ -770,6 +773,18 @@ mod tests {
         assert_eq!((broken.released.len(), c.state["/gpu-nvidia/0"].note.as_deref()), (1, Some("error")), "left alone for a while");
         c.apply(&mut broken, &cfg, (None, Some(50.0)), (90.0, 83.0), t0 + TRY_AGAIN);
         assert_eq!(broken.released.len(), 2, "then tried again");
+        // "Boost" could set it: afterwards it does not stay at 100 % for the rest of the pause.
+        let t1 = t0 + TRY_AGAIN + INTERVAL;
+        broken.fail = false;
+        c.boosts.insert("/gpu-nvidia/0".into(), t1 + INTERVAL);
+        c.apply(&mut broken, &cfg, (None, Some(50.0)), (90.0, 83.0), t1);
+        assert_eq!(c.state["/gpu-nvidia/0"].pct, Some(100.0));
+        c.apply(&mut broken, &cfg, (None, Some(50.0)), (90.0, 83.0), t1 + INTERVAL);
+        assert_ne!(c.state["/gpu-nvidia/0"].pct, Some(100.0));
+        assert_eq!((c.state["/gpu-nvidia/0"].software, c.state["/gpu-nvidia/0"].note.as_deref()), (true, None));
+        c.release_all(&mut broken);
+        broken.fail = true;
+        broken.released.truncate(2);
         let other = config(json!({"mode": "fixed", "fixed": 60}));
         c.apply(&mut broken, &other, (None, Some(50.0)), (90.0, 83.0), t0 + TRY_AGAIN + INTERVAL);
         assert_eq!(broken.released.len(), 3, "changed settings are tried at once");

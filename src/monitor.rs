@@ -180,13 +180,23 @@ struct PlugState {
     next_look: Option<Instant>,
     /// The address it was asked for ("" = found by itself).
     wanted: String,
-    /// The plug that was found: after an error only this one is taken again, not another one in the house.
+    /// The plug that was found: after an error only this one is taken again, not another one in the house –
+    /// until it was `missed` too often: then it was exchanged.
     serial: String,
+    missed: u32,
 }
+
+/// Looks for the known plug, one per LOOK_AGAIN, before another one is taken.
+const LOOKS_FOR_KNOWN: u32 = 5;
 
 impl PlugState {
     fn new() -> PlugState {
-        PlugState { plug: None, name: String::new(), next_look: None, wanted: String::new(), serial: String::new() }
+        PlugState { plug: None, name: String::new(), next_look: None, wanted: String::new(), serial: String::new(), missed: 0 }
+    }
+
+    /// The serial number to look for ("" = any plug).
+    fn whom(&self) -> &str {
+        if self.missed < LOOKS_FOR_KNOWN { &self.serial } else { "" }
     }
 
     /// One reading – finding the plug first if needed.
@@ -206,14 +216,16 @@ impl PlugState {
             }
             self.next_look = Some(Instant::now() + LOOK_AGAIN);
             let found = if wanted.is_empty() {
-                plug::discover(Duration::from_secs(2), &self.serial).map(|(ip, info)| (ip, Some(info)))
+                plug::discover(Duration::from_secs(2), self.whom()).map(|(ip, info)| (ip, Some(info)))
             } else {
                 wanted.parse::<Ipv4Addr>().ok().map(|ip| (ip, None))
             };
             let Some((ip, info)) = found else {
+                self.missed += 1;
                 let line = if wanted.is_empty() { t!("plug.not_found") } else { t!("plug.bad_address", address = wanted) };
                 return (None, PlugView { line, health: Health::Warn, watts: None });
             };
+            self.missed = 0;
             let mut p = Plug::new(ip);
             let info = info.or_else(|| p.info().ok());
             self.serial = info.as_ref().map(|i| i.serial.clone()).unwrap_or_default();
@@ -225,6 +237,14 @@ impl PlugState {
         let p = self.plug.as_mut().expect("there");
         match p.values() {
             Ok(mut v) => {
+                // At a typed address it may not have answered this at first (Windows starts, the Wi-Fi is not there yet).
+                if self.serial.is_empty() && self.next_look.is_none_or(|t| Instant::now() >= t) {
+                    self.next_look = Some(Instant::now() + LOOK_AGAIN);
+                    if let Ok(info) = p.info() {
+                        self.serial = info.serial.clone();
+                        self.name = info.name();
+                    }
+                }
                 v.serial = self.serial.clone();
                 let line = t!("plug.reading", name = name, address = p.address, watts = energy::num(v.watts, 0), volts = energy::num(v.volts, 0), kwh = energy::num(v.kwh, 2));
                 (Some(v.clone()), PlugView { line, health: if v.on { Health::Ok } else { Health::Warn }, watts: Some(v.watts) })
@@ -290,6 +310,8 @@ pub fn run(rt: &Runtime<Monitor>) {
         crate::do_orders(rt, None);
         if !setup::pending(bridge::ID, &bridge::steps()).is_empty() {
             forget_fans(rt);
+            // After "Uninstall" an open window would show old values.
+            crate::close_window(rt);
             publish(rt, report(Phase::NotSetUp, t!("message.bridge_not_set_up")));
             rt.sleep(Duration::from_secs(5));
             continue;
@@ -315,9 +337,7 @@ pub fn run(rt: &Runtime<Monitor>) {
     kit::process::efficiency_mode(false);
     forget_fans(rt);
     // A detail window would show old values: it closes with the monitor.
-    if let Some(window) = rt.with(|p, _| p.window.take()) {
-        window.close();
-    }
+    crate::close_window(rt);
 }
 
 /// One connection to the bridge: open, then read round after round. `Err` when the bridge failed. However it ends,
@@ -872,6 +892,17 @@ fn summary(s: &Settings, estimate: f64, cpu_gpu: f64, plug: Option<f64>, energy:
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Found again by its serial number – but an exchanged plug is found too, after a few minutes.
+    #[test]
+    fn a_new_plug_is_found_after_the_old_one_is_gone() {
+        let mut p = PlugState { serial: "A".into(), ..PlugState::new() };
+        assert_eq!(p.whom(), "A");
+        p.missed = LOOKS_FOR_KNOWN - 1;
+        assert_eq!(p.whom(), "A");
+        p.missed += 1;
+        assert_eq!(p.whom(), "");
+    }
 
     #[test]
     fn efficient_only_while_nobody_waits_for_it() {

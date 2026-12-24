@@ -760,6 +760,18 @@ fn window_server(rt: Runtime<Monitor>) {
     }
 }
 
+/// The detail window closes, and what it wanted to see is no longer read.
+fn close_window(rt: &Runtime<Monitor>) {
+    let window = rt.with(|p, _| {
+        p.window_want = link::Want::default();
+        p.history_wanted.clear();
+        p.window.take()
+    });
+    if let Some(window) = window {
+        window.close();
+    }
+}
+
 fn window_said(rt: &Runtime<Monitor>, msg: link::ToMonitor) {
     match msg {
         link::ToMonitor::Want(want) => {
@@ -837,12 +849,8 @@ fn work(rt: Runtime<Monitor>) {
         rt.with(|p, _| p.running = true);
         monitor::run(&rt);
         // A window that connected just now closes too, and what was asked for just before the end is still done.
-        if let Some(window) = rt.with(|p, _| {
-            p.running = false;
-            p.window.take()
-        }) {
-            window.close();
-        }
+        rt.with(|p, _| p.running = false);
+        close_window(&rt);
         delete_logs_if_asked(&rt);
         publish(&rt, Report::starting());
     }
