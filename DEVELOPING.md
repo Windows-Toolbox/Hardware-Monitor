@@ -27,8 +27,10 @@ kit is used instead.
 
 ## Tests
 
-`cargo test` runs the unit tests, also the bridge's one in C# (`bridge\EmergencyTest.cs`, compiled with the csc.exe of Windows into a
-temporary folder). `cargo test real -- --ignored --nocapture` asks the real bridge and the plug (sets no fan). Set `TOOLBOX_SANDBOX` to a
+`cargo test` runs the unit tests, also the bridge's in C#, compiled with the csc.exe of Windows into a temporary folder: its decision
+about the heat (`bridge\EmergencyTest.cs`), and the bridge itself with a pretend LibreHardwareMonitor (`bridge\FakeLhm.cs`), whose devices
+fail in every way the bridge must stand. That one touches no hardware, needs no admin rights and has names of its own (pipe, FPS
+session, the fan chip's mutex), so it runs beside a bridge in use. `cargo test real -- --ignored --nocapture` asks the real bridge and the plug (sets no fan). Set `TOOLBOX_SANDBOX` to a
 word of your own when you start the built exe for a try: then it stays apart from an installed one.
 
 ## How it fits together
@@ -76,6 +78,8 @@ The motherboard's fan chip and the graphics card keep the last speed they were t
 | a fan is set to Auto, its temperature is missing, setting it fails, the program quits or is updated | the monitor (`fans.rs`) |
 | the program crashes or is ended by force, or the pipe breaks for another reason | the bridge, when the pipe closes (`Session.Close`), before anything else |
 | the program hangs or its curve is far too low, and it gets far too hot | the bridge (`Session.Guard`, `Emergency.cs`) |
+| a processor, a graphics card or the motherboard cannot be read (an error, not a missing value) | the bridge, all of them (`Session.Unreadable`); it refuses to set any until it can be read again, and the monitor waits another 30 s (`fans::Blind`). If the group of the processors or of the graphics cards cannot be opened at all, none can be set |
+| handing back does not work: another program holds the fan chip's bus, or LHM fails | the bridge tries again with every reading and every 5 s (`Session.Again`) |
 | a command hangs in LHM or a driver | the bridge after 15 to 20 s, then it ends itself; the monitor would end it after 30 s |
 | the bridge's guard hangs in LHM or a driver | the bridge, at the next command that has waited 15 s for it |
 | the bridge crashes (an exception nobody caught) | the bridge, in its last moment (`UnhandledException`) |
@@ -121,6 +125,7 @@ beside the exe; the program in this repo's `dist\` reads the one of the repo.
 | `src/main.rs` | the page, Start/Stop, the status, "Set up", the detail window's pipe |
 | `src/monitor.rs` | the monitor's loop: reading, taskbar, power, plug, fans, what the window wants |
 | `src/bridge.rs`, `bridge/LhmBridge.cs`, `lhm.json` | the bridge to LibreHardwareMonitor, its setup steps, the pinned versions of LHM and PawnIO |
+| `bridge/FakeLhm.cs` | the pretend LibreHardwareMonitor for the bridge's tests in `src/bridge.rs` |
 | `bridge/Emergency.cs`, `bridge/EmergencyTest.cs` | when the bridge takes the fans away from the program (the decision alone), and its test |
 | `src/sensors.rs`, `src/nvml.rs` | what the bridge reads and what is chosen from it; the Nvidia values straight from the driver |
 | `src/probe.rs` | PCIe link, SATA speed, network connection – from Windows, without admin rights |
@@ -218,6 +223,8 @@ beside the exe; the program in this repo's `dist\` reads the one of the repo.
   Engine" counters), the one in front first
 - ◐ The bridge hands the fans back by itself (2026-12-23): too hot, a command that hangs, a crash of the bridge. Tried with a pretend
   LibreHardwareMonitor, never on real hardware; the decision has its own test
+- ◐ What cannot be read costs only itself (2026-12-24, tests with the pretend LibreHardwareMonitor only): a device or a group that fails is
+  named in the log once and the rest is shown; if the fans depend on it, they go back
 - ◐ "Set up" through `setup::plan` with the checksum of the bridge and PawnIO in a fixed version (2026-12-23)
 - ◐ A fresh PC from the release zip alone
 

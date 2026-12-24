@@ -1,6 +1,8 @@
 //! What the bridge reads, and the choices made from it: which temperature goes into the taskbar, which sensor is
 //! the CPU's or the graphics card's power, which fans can be controlled. Ported from the Python version.
 
+use std::collections::HashSet;
+
 use serde::{Deserialize, Serialize};
 
 /// With "auto": the first of these that exists (the same lists as the Python part).
@@ -99,11 +101,27 @@ pub struct Reading {
     pub hardware: Vec<Hardware>,
     /// The bridge still opens hardware groups in the background.
     pub opening: bool,
+    /// What could not be read or opened (`errors`). Such a device is in `hardware` without any value.
+    pub errors: Vec<String>,
+    /// A processor, a graphics card or the motherboard is among them: the bridge has handed the fans back and refuses to
+    /// set any until it can read it again.
+    pub blind: bool,
+}
+
+/// What an answer of the bridge says it could not read, each "<device>: <why>".
+pub fn errors(answer: &serde_json::Value) -> Vec<String> {
+    answer["errors"].as_array().into_iter().flatten().filter_map(|e| e.as_str().map(String::from)).collect()
+}
+
+/// Those of `errors` whose device was not told yet – one that always fails would fill the log, round after round.
+pub fn untold(errors: Vec<String>, told: &mut HashSet<String>) -> Vec<String> {
+    errors.into_iter().filter(|e| told.insert(e.split(": ").next().unwrap_or_default().to_string())).collect()
 }
 
 impl Reading {
     pub fn parse(answer: &serde_json::Value) -> Reading {
-        let mut hardware: Vec<Hardware> = serde_json::from_value(answer["hardware"].clone()).unwrap_or_default();
+        // One by one: a device that does not fit must not take the others along.
+        let mut hardware: Vec<Hardware> = answer["hardware"].as_array().into_iter().flatten().filter_map(|h| Hardware::deserialize(h).ok()).collect();
         for h in &mut hardware {
             h.device.clear();
             h.top_name.clear();
@@ -117,7 +135,8 @@ impl Reading {
             hardware[i].device = device;
             hardware[i].top_name = top_name;
         }
-        Reading { hardware, opening: answer["opening"].as_bool().unwrap_or(false) }
+        let is = |key: &str| answer[key].as_bool().unwrap_or(false);
+        Reading { hardware, opening: is("opening"), errors: errors(answer), blind: is("blind") }
     }
 
     fn of<'a>(&'a self, device: &'a str) -> impl Iterator<Item = &'a Hardware> + 'a {
@@ -252,6 +271,28 @@ mod tests {
         assert_eq!((r.cpu_power(), r.gpu_power(), r.battery_power()), (Some(61.0), Some(30.0), None));
         assert_eq!(r.devices(), vec!["cpu", "gpu", "motherboard"]);
         assert_eq!(r.hardware[3].device, "motherboard", "a sub-device belongs to its parent's device");
+    }
+
+    /// One device that cannot be read, or does not fit, leaves the others as they are.
+    #[test]
+    fn one_bad_device_does_not_hide_the_others() {
+        let r = Reading::parse(&json!({"type": "values", "opening": false, "blind": true, "errors": ["/psu/0: IOException: gone", 5], "hardware": [
+            {"id": "/nic/0", "type": "Network", "name": null, "parent": null, "sensors": []},
+            {"id": "/amdcpu/0", "type": "Cpu", "name": "AMD Ryzen 5 5600X", "parent": null, "sensors": [
+                {"id": "/amdcpu/0/temperature/2", "type": "Temperature", "name": "Core (Tctl/Tdie)", "value": 52.5}]}
+        ]}));
+        assert_eq!(r.temperature("cpu", &priority("auto", &CPU_SENSORS)), Some(52.5));
+        assert_eq!((r.hardware.len(), r.errors, r.blind), (1, vec!["/psu/0: IOException: gone".to_string()], true));
+        assert!(!reading().blind && reading().errors.is_empty());
+    }
+
+    #[test]
+    fn an_error_is_told_once_per_device() {
+        let mut told = HashSet::new();
+        let two = || vec!["/psu/0: IOException: a".to_string(), "/nic/0: b".to_string()];
+        assert_eq!(untold(two(), &mut told), two());
+        // Another text of the same device is no news.
+        assert_eq!(untold(vec!["/psu/0: c".into(), "/nic/0: b".into(), "/gpu/0: d".into()], &mut told), vec!["/gpu/0: d"]);
     }
 
     #[test]

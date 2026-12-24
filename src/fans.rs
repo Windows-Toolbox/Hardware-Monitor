@@ -184,6 +184,29 @@ struct Check {
     low: Option<f64>,
 }
 
+/// Whether the bridge cannot read something the fans depend on (`Reading::blind`): they are back with the board then. It counts for
+/// TRY_AGAIN after the last such reading – a device that fails every other time must not make the fans go to and fro.
+#[derive(Default)]
+pub struct Blind(Option<Instant>);
+
+impl Blind {
+    /// One reading. True: it is just over.
+    pub fn see(&mut self, blind: bool, now: Instant) -> bool {
+        if blind {
+            self.0 = Some(now);
+        }
+        let over = self.0.is_some_and(|last| now.duration_since(last) >= TRY_AGAIN);
+        if over {
+            self.0 = None;
+        }
+        over
+    }
+
+    pub fn is(&self) -> bool {
+        self.0.is_some()
+    }
+}
+
 #[derive(Default)]
 pub struct Controller {
     pub items: Vec<FanItem>,
@@ -386,6 +409,7 @@ impl Controller {
                 state.note = Some("no_temperature".into());
                 continue;
             };
+            let failed = state.note.as_deref() == Some("error");
             let target = if is_hot {
                 state.note = Some("hot".into());
                 100.0
@@ -415,6 +439,11 @@ impl Controller {
                         *state = State { software: true, pct: Some(target), temp: Some(reference), time: Some(now), note: state.note.clone(), config: Some(c.clone()) };
                     }
                     Err(e) if e.starts_with(TOO_HOT) => return self.handed_back(&e, now),
+                    // Every round the same: said once.
+                    Err(_) if failed => {
+                        let _ = fans.release(&item.control_ids);
+                        *state = State { note: Some("error".into()), ..State::default() };
+                    }
                     Err(e) => {
                         kit::app::log(&format!("fan {} could not be set to {target} %: {e}", item.name));
                         release(fans, &item, state);
@@ -549,6 +578,20 @@ mod tests {
         assert_eq!((c.mode.as_str(), c.source.as_str(), c.curve.clone(), c.fixed), ("auto", "cpu", Config::default_for("gpu").curve, 50));
         let c = Config::from_settings("case", Some(&json!({"mode": "curve", "curve": [[70, 60], [30, 20]]})));
         assert_eq!((c.source.as_str(), c.curve.clone()), ("cpu", vec![[30, 20], [70, 60]]), "sorted, the kind's default source");
+    }
+
+    #[test]
+    fn a_device_that_fails_now_and_then_keeps_the_fans_back() {
+        let (mut b, t0) = (Blind::default(), Instant::now());
+        let at = |s: u64| t0 + Duration::from_secs(s);
+        assert!(!b.see(false, at(0)) && !b.is());
+        for s in [2, 6, 10] {
+            assert!(!b.see(true, at(s)) && b.is());
+            assert!(!b.see(false, at(s + 2)) && b.is());
+        }
+        assert!(!b.see(false, at(39)) && b.is());
+        assert!(b.see(false, at(40)) && !b.is(), "30 s after the last time");
+        assert!(!b.see(false, at(42)), "told once");
     }
 
     #[test]
@@ -752,5 +795,8 @@ mod tests {
         c.apply(&mut broken, &cfg, (None, Some(50.0)), (90.0, 83.0), t0);
         assert_eq!(c.state["/gpu-nvidia/0"].note.as_deref(), Some("error"));
         assert_eq!(broken.released.len(), 1, "an error hands the fan back");
+        c.apply(&mut broken, &cfg, (None, Some(50.0)), (90.0, 83.0), t0 + INTERVAL);
+        assert_eq!((broken.asked, broken.released.len()), (2, 2), "each round again, though the log says it once");
+        assert!(!c.state["/gpu-nvidia/0"].software && c.state["/gpu-nvidia/0"].note.as_deref() == Some("error"));
     }
 }
