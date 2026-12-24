@@ -36,7 +36,7 @@ There is no telemetry, no account and no server of ours. Your values stay on the
 | `settings.json` | your settings, fan curves, names of fans, the place of the detail window |
 | `hardware_monitor_energy.json`, `hardware_monitor_plug.json`, `hardware_monitor_minutes.json` | the power consumption per hour and the last hour per minute, only if you log it |
 | `hardware_monitor_drives.json` | per drive (model and **serial number**) and day: what was written, and the life left |
-| `log.txt`, `log.old.txt` | starts, errors, names of fans, the plug's address on the home network; with the FPS tile the name of the game |
+| `log.txt`, `log.old.txt` | starts, errors (also which device or drive could not be read), names of fans, the plug's address on the home network; with the FPS tile the name of the game |
 | `window.json` | where the settings window was |
 | `installed.json` | the names of the program's own files, after an update |
 
@@ -53,7 +53,7 @@ Minimum, maximum and the last hour of each value are kept in memory only.
 - The bridge has no settings and reads no files that say what to do. It listens on a named pipe that only your own Windows account can
   open, takes one connection and knows a handful of commands: read values, set a fan, hand it back.
 - **Fans go back to the automatic control** of the board or the card when the program ends, crashes or closes the connection, when a
-  command hangs in a driver, and when it gets far too hot although a program controls the fans: from 100 °C at the processor or 95 °C at
+  command hangs in a driver, when the processor, a graphics card or the motherboard cannot be read, and when it gets far too hot although a program controls the fans: from 100 °C at the processor or 95 °C at
   the graphics card for 10 to 15 seconds. The bridge decides that by itself, even if the program hangs. It then refuses to set fans until it has
   cooled down (80 °C and 75 °C, for a minute).
 - Updates are installed only if their signature fits the key built into the installed version.

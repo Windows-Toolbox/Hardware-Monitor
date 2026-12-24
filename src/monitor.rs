@@ -8,7 +8,7 @@
 //! detail window is open, it also reads what the window shows and sends it there (`link.rs`); it controls the fans
 //! (`fans.rs`) and logs the power (`energy.rs`, `plug.rs`).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::net::Ipv4Addr;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -262,6 +262,20 @@ impl PlugState {
     }
 }
 
+/// What the bridge could not read, in the log: once per device and connection (`told`).
+fn log_errors(errors: Vec<String>, told: &mut HashSet<String>) {
+    for e in sensors::untold(errors, told) {
+        app::log(&format!("the bridge could not read {e}"));
+    }
+}
+
+/// The drives' health.
+fn ask_drives(b: &Bridge, told: &mut HashSet<String>) -> Option<Value> {
+    let answer = b.ask(json!({"cmd": "drives"}));
+    log_errors(answer.as_ref().map_or_else(|why| vec![format!("the drives: {why}")], sensors::errors), told);
+    answer.ok()
+}
+
 fn publish(rt: &Runtime<Monitor>, report: Report) {
     crate::publish(rt, report);
 }
@@ -359,6 +373,8 @@ fn session(rt: &Runtime<Monitor>, b: &Bridge, history: &mut History, pump_watch:
     let mut plug: Option<PlugReader> = None;
     let mut controller = Controller::default();
     let (mut later, mut complete, mut battery) = (false, false, false);
+    // The devices whose error is in the log; whether something the fans depend on could not be read lately.
+    let (mut told, mut blind) = (HashSet::new(), fans::Blind::default());
     let mut present: Option<Vec<String>> = None;
     let mut drives: Option<Value> = None;
     let mut drives_read: Option<Instant> = None;
@@ -437,6 +453,11 @@ fn session(rt: &Runtime<Monitor>, b: &Bridge, history: &mut History, pump_watch:
             Err(why) => break Err(why),
         };
         content::convert(conversions.current(), &mut reading.hardware);
+        // It can be read again: its fans may be missing in the list, so that is made anew.
+        if blind.see(reading.blind, Instant::now()) {
+            complete = false;
+        }
+        log_errors(std::mem::take(&mut reading.errors), &mut told);
         if !later {
             // The taskbar has its values; now the rest – the bridge goes on answering meanwhile.
             if let Err(why) = b.ask(json!({"cmd": "open", "groups": sensors::LATER_GROUPS})) {
@@ -448,6 +469,8 @@ fn session(rt: &Runtime<Monitor>, b: &Bridge, history: &mut History, pump_watch:
                 Ok(answer) => Reading::parse(&answer),
                 Err(why) => break Err(why),
             };
+            blind.see(all.blind, Instant::now());
+            log_errors(all.errors.clone(), &mut told);
             controller.items = all.fans();
             battery = all.devices().iter().any(|d| d == "battery");
             present = Some(all.devices());
@@ -511,7 +534,8 @@ fn session(rt: &Runtime<Monitor>, b: &Bridge, history: &mut History, pump_watch:
         controller.measure(&speeds, now);
         if controller.wanted(fan_config) {
             let hot = (s.cpu_hot_temp as f64, s.gpu_hot_temp as f64);
-            controller.apply(&mut Through(b), fan_config, (cpu, gpu), hot, now);
+            // Blind: as without any temperature – every fan goes back to automatic, whichever one it follows.
+            controller.apply(&mut Through(b), fan_config, if blind.is() { (None, None) } else { (cpu, gpu) }, hot, now);
         }
         let fan_name = |id: &str| s.fan_names.get(id).cloned().or_else(|| controller.items.iter().find(|i| i.id == id).map(|i| i.name.clone())).unwrap_or_default();
         let (stopped, new) = pump_watch.watch(&controller.items, &controller.pumps, &speeds);
@@ -631,7 +655,7 @@ fn session(rt: &Runtime<Monitor>, b: &Bridge, history: &mut History, pump_watch:
         // The window, if one is open: what it shows.
         if let Some(window) = rt.with(|p, _| p.window.clone()) {
             if matches!(want.view.as_str(), "health" | "overview" | "hardware_data") && drives_read.is_none_or(|t| t.elapsed() >= HEALTH_EVERY) {
-                drives = b.ask(json!({"cmd": "drives"})).ok();
+                drives = ask_drives(b, &mut told);
                 drives_read = Some(Instant::now());
             }
             let look = rt.look();
@@ -719,7 +743,7 @@ fn session(rt: &Runtime<Monitor>, b: &Bridge, history: &mut History, pump_watch:
         let today = energy::today();
         if complete && drive_log_tried.as_ref().is_none_or(|(day, t)| if day.is_empty() { t.elapsed() >= DRIVE_LOG_RETRY } else { *day != today }) {
             let fresh = drives.as_ref().filter(|_| drives_read.is_some_and(|t| t.elapsed() < HEALTH_EVERY)).cloned();
-            let answer = fresh.or_else(|| b.ask(json!({"cmd": "drives"})).ok());
+            let answer = fresh.or_else(|| ask_drives(b, &mut told));
             let read = answer.as_ref().map(crate::drive_view::parse).unwrap_or_default();
             if !read.is_empty() {
                 if drive_log.add(&read, &today) {

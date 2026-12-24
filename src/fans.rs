@@ -184,6 +184,29 @@ struct Check {
     low: Option<f64>,
 }
 
+/// Whether the bridge cannot read something the fans depend on (`Reading::blind`): they are back with the board then. It counts for
+/// TRY_AGAIN after the last such reading – a device that fails every other time must not make the fans go to and fro.
+#[derive(Default)]
+pub struct Blind(Option<Instant>);
+
+impl Blind {
+    /// One reading. True: it is just over.
+    pub fn see(&mut self, blind: bool, now: Instant) -> bool {
+        if blind {
+            self.0 = Some(now);
+        }
+        let over = self.0.is_some_and(|last| now.duration_since(last) >= TRY_AGAIN);
+        if over {
+            self.0 = None;
+        }
+        over
+    }
+
+    pub fn is(&self) -> bool {
+        self.0.is_some()
+    }
+}
+
 #[derive(Default)]
 pub struct Controller {
     pub items: Vec<FanItem>,
@@ -381,13 +404,6 @@ impl Controller {
                 self.failed.remove(&item.id);
                 continue;
             }
-            // Not one that "Check" or "Boost" could set in the meantime: that one goes on as set.
-            if !state.software
-                && self.failed.get(&item.id).is_some_and(|(at, with)| *with == c && now.duration_since(*at) < TRY_AGAIN)
-            {
-                state.note = Some("error".into());
-                continue;
-            }
             let (temp, is_hot) = source_temp(&c.source, temps, hot);
             let Some(temp) = temp else {
                 if state.software {
@@ -396,6 +412,15 @@ impl Controller {
                 state.note = Some("no_temperature".into());
                 continue;
             };
+            // Not one that "Check" or "Boost" could set in the meantime: that one goes on as set.
+            // Nor while it is hot: then every round counts.
+            if !state.software
+                && !is_hot
+                && self.failed.get(&item.id).is_some_and(|(at, with)| *with == c && now.duration_since(*at) < TRY_AGAIN)
+            {
+                state.note = Some("error".into());
+                continue;
+            }
             let target = if is_hot {
                 state.note = Some("hot".into());
                 100.0
@@ -566,6 +591,20 @@ mod tests {
         assert_eq!((c.mode.as_str(), c.source.as_str(), c.curve.clone(), c.fixed), ("auto", "cpu", Config::default_for("gpu").curve, 50));
         let c = Config::from_settings("case", Some(&json!({"mode": "curve", "curve": [[70, 60], [30, 20]]})));
         assert_eq!((c.source.as_str(), c.curve.clone()), ("cpu", vec![[30, 20], [70, 60]]), "sorted, the kind's default source");
+    }
+
+    #[test]
+    fn a_device_that_fails_now_and_then_keeps_the_fans_back() {
+        let (mut b, t0) = (Blind::default(), Instant::now());
+        let at = |s: u64| t0 + Duration::from_secs(s);
+        assert!(!b.see(false, at(0)) && !b.is());
+        for s in [2, 6, 10] {
+            assert!(!b.see(true, at(s)) && b.is());
+            assert!(!b.see(false, at(s + 2)) && b.is());
+        }
+        assert!(!b.see(false, at(39)) && b.is());
+        assert!(b.see(false, at(40)) && !b.is(), "30 s after the last time");
+        assert!(!b.see(false, at(42)), "told once");
     }
 
     #[test]
@@ -773,6 +812,8 @@ mod tests {
         assert_eq!((broken.released.len(), c.state["/gpu-nvidia/0"].note.as_deref()), (1, Some("error")), "left alone for a while");
         c.apply(&mut broken, &cfg, (None, Some(50.0)), (90.0, 83.0), t0 + TRY_AGAIN);
         assert_eq!(broken.released.len(), 2, "then tried again");
+        c.apply(&mut broken, &cfg, (None, Some(91.0)), (90.0, 83.0), t0 + TRY_AGAIN + INTERVAL / 2);
+        assert_eq!(broken.released.len(), 3, "no waiting while it is hot");
         // "Boost" could set it: afterwards it does not stay at 100 % for the rest of the pause.
         let t1 = t0 + TRY_AGAIN + INTERVAL;
         broken.fail = false;

@@ -183,6 +183,11 @@ pub fn test(running: Option<(&Bridge, &Value)>) -> Result<String, String> {
             (bridge.ask(json!({"cmd": "open", "groups": sensors::FAST_GROUPS}))?, bridge.ask(read)?)
         }
     };
+    // The processor or a graphics card cannot be read or opened – the other groups are not asked for here.
+    let failed: Vec<String> = sensors::errors(&values).into_iter().filter(|e| !e.starts_with("Is") || sensors::FAST_GROUPS.iter().any(|g| e.starts_with(g))).collect();
+    if !failed.is_empty() {
+        return Err(failed.join("; "));
+    }
     let hardware = values["hardware"].as_array().cloned().unwrap_or_default();
     let count: usize = hardware.iter().map(|h| h["sensors"].as_array().map_or(0, Vec::len)).sum();
     let temp = |kind: &str, names: &[&str]| -> Option<f64> {
@@ -210,6 +215,335 @@ pub fn test(running: Option<(&Bridge, &Value)>) -> Result<String, String> {
 mod tests {
     use super::*;
     use kit::ipc::Server;
+    use std::process::Child;
+
+    /// The csc.exe of Windows, as `build.ps1` uses it: compiles these sources of `bridge\` into `exe`.
+    fn csc(exe: &std::path::Path, options: &[&str], sources: &[&str]) {
+        let windows = std::env::var_os("WINDIR").map_or_else(|| PathBuf::from("C:\\Windows"), PathBuf::from);
+        let made = Command::new(windows.join("Microsoft.NET\\Framework64\\v4.0.30319\\csc.exe"))
+            .arg("/nologo")
+            .args(options)
+            .arg(format!("/out:{}", exe.display()))
+            .args(sources)
+            .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "\\bridge"))
+            .output()
+            .unwrap();
+        assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stdout));
+    }
+
+    /// The real bridge with a pretend LibreHardwareMonitor (`bridge\FakeLhm.cs`), running and connected on a pipe of its own.
+    struct FakeBridge {
+        dir: PathBuf,
+        child: Child,
+        bridge: Option<Bridge>,
+    }
+
+    impl FakeBridge {
+        fn start(name: &str) -> FakeBridge {
+            kit::texts!();
+            let id = format!("hm_test_{name}_{}", std::process::id());
+            let dir = std::env::temp_dir().join(&id);
+            std::fs::create_dir_all(&dir).unwrap();
+            let exe = dir.join("FakeBridge.exe");
+            // /define:FAKE keeps it apart from the bridge in use (`Shared` in LhmBridge.cs).
+            let options = ["/target:winexe", "/define:FAKE", "/r:System.Web.Extensions.dll", "/r:Microsoft.CSharp.dll", "/r:System.Core.dll", "/r:System.Management.dll"];
+            csc(&exe, &options, &["LhmBridge.cs", "Emergency.cs", "FakeLhm.cs"]);
+            let pipe = ipc::pipe_name(&id);
+            let child = Command::new(&exe).args(["--pipe", pipe.trim_start_matches(r"\\.\pipe\")]).env("HM_FAKE", &dir).spawn().unwrap();
+            // From here on `drop` ends the process, whatever fails.
+            let mut fake = FakeBridge { dir, child, bridge: None };
+            fake.bridge = Some(Bridge::over(ipc::connect_wait(&id, Duration::from_secs(20)).unwrap(), Duration::from_secs(10)));
+            fake
+        }
+
+        fn ask(&self, command: Value) -> Result<Value, String> {
+            self.bridge.as_ref().unwrap().ask(command)
+        }
+
+        /// Opens these groups, the first call like the monitor's first `open`.
+        fn open(&self, groups: &[&str]) {
+            self.ask(json!({"cmd": "open", "groups": groups})).unwrap();
+        }
+
+        /// Everything, once all groups are open.
+        fn read(&self) -> Value {
+            let started = Instant::now();
+            loop {
+                let values = self.ask(json!({"cmd": "read"})).unwrap();
+                if values["opening"] == false {
+                    return values;
+                }
+                assert!(started.elapsed() < Duration::from_secs(10), "still opening: {values}");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
+
+        fn set(&self, id: &str, pct: Value) -> Result<Value, String> {
+            self.ask(json!({"cmd": "set_fan", "ids": [id], "pct": pct}))
+        }
+
+        /// Whether the device with this id can be read from now on.
+        fn readable(&self, id: &str, yes: bool) {
+            let file = self.dir.join(id.replace('/', "_"));
+            if yes { std::fs::remove_file(file).unwrap() } else { std::fs::write(file, "").unwrap() }
+        }
+
+        /// Another program holds the fan chip's bus from now on, or lets go of it.
+        fn busy(&self, yes: bool) {
+            let started = Instant::now();
+            self.readable("busy", !yes);
+            while self.dir.join("held").exists() != yes {
+                assert!(started.elapsed() < Duration::from_secs(5), "the bus is {}", if yes { "never free" } else { "still held" });
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+
+        /// Waits until this many lines were added to the log after the first `before`: these.
+        fn logged(&self, before: usize, count: usize) -> Vec<String> {
+            let started = Instant::now();
+            while self.log().len() < before + count {
+                assert!(started.elapsed() < Duration::from_secs(20), "{:?}", self.log());
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            self.log()[before..].to_vec()
+        }
+
+        /// What was done to the fans, and the closing.
+        fn log(&self) -> Vec<String> {
+            std::fs::read_to_string(self.dir.join("log.txt")).unwrap_or_default().lines().map(String::from).collect()
+        }
+
+        /// Closes the connection: how the bridge ended, and after how long.
+        fn end(&mut self) -> (Option<i32>, Duration) {
+            let started = Instant::now();
+            self.bridge = None;
+            while started.elapsed() < Duration::from_secs(15) {
+                if let Some(status) = self.child.try_wait().unwrap() {
+                    return (status.code(), started.elapsed());
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            panic!("the bridge still runs without a connection");
+        }
+    }
+
+    impl Drop for FakeBridge {
+        fn drop(&mut self) {
+            self.bridge = None;
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    const FAN: &str = "/lpc/0/control/0";
+
+    fn device<'a>(values: &'a Value, id: &str) -> &'a Value {
+        values["hardware"].as_array().unwrap().iter().find(|h| h["id"] == id).unwrap_or_else(|| panic!("{id} is missing: {values}"))
+    }
+
+    /// A device that cannot be read, a group that cannot be opened, a name that is missing, a limit that is not a number: each
+    /// costs only itself.
+    #[test]
+    fn what_the_bridge_cannot_read_does_not_hide_the_rest() {
+        let mut fake = FakeBridge::start("errors");
+        fake.open(&["IsCpuEnabled"]);
+        fake.open(&["IsBatteryEnabled", "IsPsuEnabled", "IsNetworkEnabled", "IsMotherboardEnabled"]);
+        let values = fake.read();
+        assert_eq!(device(&values, "/amdcpu/0")["sensors"][0]["value"], 52.0);
+        // Throws in Update.
+        assert_eq!(device(&values, "/psu/0")["sensors"], json!([]));
+        // No names.
+        let card = device(&values, "/nic/0");
+        assert_eq!((&card["name"], &card["sensors"][0]["name"], card["sensors"][0]["value"].as_f64()), (&json!(""), &json!(""), Some(7.0)));
+        // A limit that is not a number: shown, but not as a fan that can be controlled.
+        let fans = &device(&values, "/lpc/0")["sensors"];
+        assert_eq!((fans[0]["control"]["max"].as_f64(), fans[2]["value"].as_f64(), &fans[2]["control"]), (Some(100.0), Some(30.0), &Value::Null));
+
+        let reading = sensors::Reading::parse(&values);
+        assert_eq!(reading.hardware.len(), 5, "the monitor takes all of them");
+        assert_eq!(reading.fans().len(), 2);
+        assert_eq!(reading.errors, ["IsBatteryEnabled: NullReferenceException: no name", "/psu/0: IOException: the device does not answer"]);
+        assert!(test(Some((fake.bridge.as_ref().unwrap(), &json!({})))).is_ok(), "neither the processor nor a graphics card");
+        // None of it has to do with the fans.
+        assert!(!reading.blind);
+        fake.set(FAN, json!(40)).unwrap();
+        fake.read();
+        assert_eq!(fake.log(), ["/lpc/0/control/0 40"]);
+        assert_eq!(fake.end().0, Some(0));
+    }
+
+    /// The connection ends: the fan goes back, before anything else. What is not a speed never gets to a fan.
+    #[test]
+    fn the_bridge_hands_a_fan_back_when_the_connection_ends() {
+        let mut fake = FakeBridge::start("back");
+        fake.open(&["IsCpuEnabled"]);
+        fake.open(&["IsMotherboardEnabled"]);
+        fake.read();
+        assert!(fake.set(FAN, json!("NaN")).is_err());
+        assert!(fake.set("/lpc/0/control/2", json!(40)).is_err(), "its limit is not a number");
+        assert_eq!(fake.log(), [""; 0]);
+        fake.set(FAN, json!(40)).unwrap();
+        assert_eq!(fake.end().0, Some(0));
+        assert_eq!(fake.log(), ["/lpc/0/control/0 40", "/lpc/0/control/0 default", "closed"]);
+    }
+
+    /// Quit, Stop or "Set up" right after the start: the bridge does not wait for the groups, and does not close LHM under them.
+    #[test]
+    fn the_bridge_ends_at_once_while_groups_are_still_added() {
+        let mut fake = FakeBridge::start("closing");
+        fake.open(&["IsCpuEnabled"]);
+        fake.open(&["IsMotherboardEnabled"]);
+        fake.read();
+        fake.open(&["IsStorageEnabled", "IsNetworkEnabled"]);
+        assert_eq!(fake.ask(json!({"cmd": "read"})).unwrap()["opening"], true);
+        fake.set(FAN, json!(40)).unwrap();
+        let (code, after) = fake.end();
+        assert_eq!(code, Some(0));
+        assert!(after < Duration::from_secs(5), "{after:?}");
+        assert_eq!(fake.log(), ["/lpc/0/control/0 40", "/lpc/0/control/0 default"]);
+    }
+
+    /// Nobody knows how hot it is: no fan stays at a speed somebody set, and none can be set until it is known again.
+    #[test]
+    fn the_fans_go_back_when_the_processor_cannot_be_read() {
+        let fake = FakeBridge::start("blind");
+        fake.open(&["IsCpuEnabled"]);
+        fake.open(&["IsMotherboardEnabled"]);
+        fake.read();
+        let blind = || sensors::Reading::parse(&fake.read()).blind;
+        for id in ["/amdcpu/0", "/lpc/0"] {
+            let before = fake.log().len();
+            fake.set(FAN, json!(40)).unwrap();
+            fake.readable(id, false);
+            assert!(blind(), "{id}");
+            assert_eq!(fake.log()[before..], ["/lpc/0/control/0 40", "/lpc/0/control/0 default"], "{id}");
+            assert!(fake.set(FAN, json!(40)).is_err(), "{id}");
+            // Still so if the next reading leaves it out.
+            assert_eq!(fake.ask(json!({"cmd": "read", "types": ["Network"]})).unwrap()["blind"], true);
+            fake.readable(id, true);
+            assert!(!blind(), "{id}");
+        }
+        // Nobody reads: the bridge's own look notices (every 5 s).
+        let before = fake.log().len();
+        fake.set(FAN, json!(50)).unwrap();
+        fake.readable("/amdcpu/0", false);
+        assert_eq!(fake.logged(before, 2), ["/lpc/0/control/0 50", "/lpc/0/control/0 default"]);
+    }
+
+    /// Another program holds the fan chip's bus, and LHM does nothing then without a word: a speed that does not get there is an
+    /// error, and a fan that should go back is tried again until it is back – with or without readings, and at the end.
+    #[test]
+    fn a_busy_fan_chip_does_not_keep_a_fan() {
+        let mut fake = FakeBridge::start("busy");
+        fake.open(&["IsCpuEnabled"]);
+        fake.open(&["IsMotherboardEnabled"]);
+        fake.read();
+        fake.set(FAN, json!(40)).unwrap();
+
+        fake.busy(true);
+        assert!(fake.set(FAN, json!(100)).is_err(), "it never got to the fan");
+        fake.busy(false);
+        fake.set(FAN, json!(100)).unwrap();
+        assert_eq!(fake.log(), ["/lpc/0/control/0 40", "/lpc/0/control/0 100"]);
+
+        // Handed back while it is busy. The next reading does it.
+        fake.busy(true);
+        let release = || fake.ask(json!({"cmd": "release", "ids": [FAN]}));
+        assert!(release().is_err());
+        fake.busy(false);
+        fake.read();
+        assert_eq!(fake.log()[2..], ["/lpc/0/control/0 100", "/lpc/0/control/0 default"]);
+
+        // The same without any reading: the guard's look.
+        fake.set(FAN, json!(50)).unwrap();
+        fake.busy(true);
+        assert!(release().is_err());
+        fake.busy(false);
+        assert_eq!(fake.logged(4, 3), ["/lpc/0/control/0 50", "/lpc/0/control/0 100", "/lpc/0/control/0 default"]);
+        // Back: left alone from now on.
+        fake.read();
+        release().unwrap();
+        assert_eq!(fake.log().len(), 7);
+
+        // LHM fails while it hands the fan back, and the connection ends then.
+        fake.set(FAN, json!(60)).unwrap();
+        std::fs::write(fake.dir.join("stuck"), "").unwrap();
+        assert!(release().is_err());
+        std::fs::remove_file(fake.dir.join("stuck")).unwrap();
+        assert_eq!(fake.end().0, Some(0));
+        assert_eq!(fake.log()[7..], ["/lpc/0/control/0 60", "/lpc/0/control/0 100", "/lpc/0/control/0 default", "closed"]);
+    }
+
+    /// The connection ends while another program holds the bus for longer than one try waits.
+    #[test]
+    fn a_busy_fan_chip_does_not_keep_a_fan_at_the_end() {
+        let mut fake = FakeBridge::start("busy_end");
+        fake.open(&["IsCpuEnabled"]);
+        fake.open(&["IsMotherboardEnabled"]);
+        fake.read();
+        fake.set(FAN, json!(40)).unwrap();
+        fake.busy(true);
+        let file = fake.dir.join("busy");
+        let other = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(2700));
+            std::fs::remove_file(file).unwrap();
+        });
+        assert_eq!(fake.end().0, Some(0));
+        other.join().unwrap();
+        assert_eq!(fake.log(), ["/lpc/0/control/0 40", "/lpc/0/control/0 100", "/lpc/0/control/0 default", "closed"]);
+    }
+
+    /// LHM keeps the shared bus when a device throws under it. The bridge lives on, so it has to let go: other programs and its
+    /// own guard need it.
+    #[test]
+    fn a_device_that_throws_does_not_keep_the_bus() {
+        let fake = FakeBridge::start("bus");
+        fake.open(&["IsCpuEnabled"]);
+        fake.open(&["IsPsuEnabled", "IsMotherboardEnabled"]);
+        assert_eq!(sensors::errors(&fake.read()).len(), 1);
+        // Fails after 5 s if the other program never gets it.
+        fake.busy(true);
+    }
+
+    /// A group with the temperatures fails after a fan was set: it goes back too.
+    #[test]
+    fn a_late_group_that_fails_hands_the_fans_back() {
+        let fake = FakeBridge::start("late");
+        fake.open(&["IsCpuEnabled"]);
+        fake.open(&["IsMotherboardEnabled"]);
+        fake.read();
+        fake.set(FAN, json!(40)).unwrap();
+        fake.open(&["IsGpuEnabled"]);
+        assert_eq!(fake.read()["blind"], true);
+        assert_eq!(fake.log(), ["/lpc/0/control/0 40", "/lpc/0/control/0 default"]);
+    }
+
+    /// The graphics cards cannot be opened: the processor is shown all the same, but no fan can be set.
+    #[test]
+    fn a_first_group_that_fails_leaves_the_other_one() {
+        let fake = FakeBridge::start("first");
+        fake.open(&["IsGpuEnabled", "IsCpuEnabled"]);
+        fake.open(&["IsMotherboardEnabled"]);
+        let reading = sensors::Reading::parse(&fake.read());
+        assert_eq!(reading.temperature("cpu", &["Core (Tctl/Tdie)".to_string()]), Some(52.0));
+        assert_eq!((reading.errors, reading.blind), (vec!["IsGpuEnabled: DllNotFoundException: no driver".to_string()], true));
+        assert!(fake.set(FAN, json!(40)).is_err());
+        assert_eq!(fake.log(), [""; 0]);
+        // "Test" on the page says it too, instead of "everything works" with a dash.
+        assert_eq!(test(Some((fake.bridge.as_ref().unwrap(), &json!({})))), Err("IsGpuEnabled: DllNotFoundException: no driver".to_string()));
+    }
+
+    /// A drive that fails, one without a name and one with an odd temperature: the others are there.
+    #[test]
+    fn a_drive_that_fails_does_not_hide_the_others() {
+        let fake = FakeBridge::start("drives");
+        fake.open(&["IsCpuEnabled"]);
+        let answer = fake.ask(json!({"cmd": "drives"})).unwrap();
+        let drives: Vec<_> = crate::drive_view::parse(&answer).into_iter().map(|d| (d.model, d.temp)).collect();
+        assert_eq!(drives, [("Good".to_string(), Some(35.0)), ("Odd".to_string(), None)]);
+        assert_eq!(sensors::errors(&answer), ["Broken: no answer", "?: no answer"]);
+    }
 
     /// A pretend bridge on a pipe of its own: answers the first command, then reads and keeps quiet.
     fn quiet_after_one(id: &'static str) -> Bridge {
@@ -257,18 +591,10 @@ mod tests {
     /// compiled with the csc.exe of Windows, as `build.ps1` does with the bridge.
     #[test]
     fn the_bridge_hands_the_fans_back_when_it_gets_too_hot() {
-        let windows = std::env::var_os("WINDIR").map_or_else(|| PathBuf::from("C:\\Windows"), PathBuf::from);
         let dir = std::env::temp_dir().join(format!("hm-emergency-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let exe = dir.join("EmergencyTest.exe");
-        let made = Command::new(windows.join("Microsoft.NET\\Framework64\\v4.0.30319\\csc.exe"))
-            .args(["/nologo", "/target:exe"])
-            .arg(format!("/out:{}", exe.display()))
-            .args(["bridge\\Emergency.cs", "bridge\\EmergencyTest.cs"])
-            .current_dir(env!("CARGO_MANIFEST_DIR"))
-            .output()
-            .unwrap();
-        assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stdout));
+        csc(&exe, &["/target:exe"], &["Emergency.cs", "EmergencyTest.cs"]);
         let run = Command::new(&exe).output().unwrap();
         let _ = std::fs::remove_dir_all(&dir);
         assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stdout));

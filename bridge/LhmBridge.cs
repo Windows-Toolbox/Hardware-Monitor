@@ -8,10 +8,14 @@
 // Commands:
 //   {"cmd":"open","groups":["IsCpuEnabled",…]}    the first switches LHM on with these groups (fast: CPU and GPU);
 //                                                   later ones add groups in the background (the RAM takes ~8 s)
-//   {"cmd":"read","types":["Cpu",…]}               values of these hardware types (missing = all), each updated
+//   {"cmd":"read","types":["Cpu",…]}               values of these hardware types (missing = all), each updated.
+//                                                   "errors": what could not be read or opened, "<device>: <why>"; such a
+//                                                   device has no values. "blind": true while the fans must be left alone
+//                                                   because of it (see below)
 //   {"cmd":"set_fan","ids":["/…/control/0"],"pct":50}   take the fans of these Control sensors over
 //                                                   – refused with an error that begins with "too hot: " while the
-//                                                   bridge has handed them back by itself (see below)
+//                                                   bridge has handed them back by itself (see below), and refused
+//                                                   while it is blind
 //   {"cmd":"release","ids":[…]}                    hand them back to the board / graphics card
 //   {"cmd":"drives"}                               drive health through DiskInfoToolkit (the library LHM uses)
 //   {"cmd":"pm_table"}                             the Ryzen SMU's PM table (limits and values of PPT, TDC, EDC …):
@@ -34,13 +38,17 @@
 //   - when the processor or the graphics card gets far too hot although a program controls the fans (it hangs, or sets
 //     them too low): then all of them, and "set_fan" is refused until it has cooled down or there is a new connection
 //     – a new connection is a new bridge (Emergency.cs has the limits, `Session.Guard` does it);
+//   - when a processor, a graphics card or the motherboard cannot be read (an error, not a value that is missing): nobody
+//     knows then how hot it is. "set_fan" is refused until it can be read again (`Session.Blind`);
 //   - when a command or the guard hangs in LHM or a driver, before the monitor ends the bridge for it;
+//   - again and again, if it did not work (another program held the fan chip's bus, an error in LHM): `Session.Again`;
 //   - when the bridge crashes.
 // Only a bridge ended from outside (Task Manager) cannot do it: its fans keep their speed until Windows restarts. So
 // kit::setup ends it only after the monitor has handed the fans back.
 // Nobody connecting within a minute after the start ends the bridge too.
 //
-// Built by build.ps1 with the csc.exe that is part of Windows (.NET Framework 4, C# 5), together with Emergency.cs.
+// Built by build.ps1 with the csc.exe that is part of Windows (.NET Framework 4, C# 5), together with Emergency.cs. The tests
+// (src\bridge.rs) build it with /define:FAKE and FakeLhm.cs instead of LibreHardwareMonitor.
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
@@ -61,6 +69,38 @@ using LibreHardwareMonitor.Hardware;
 
 [assembly: AssemblyTitle("Hardware Monitor – sensors")]
 [assembly: AssemblyProduct("Windows Toolbox")]
+
+// Names other programs on this PC know too. The bridge of the tests runs beside the one in use: with names of its own it can
+// neither end that one's FPS session nor hold up its fans.
+static class Shared
+{
+#if FAKE
+    public const string FpsSession = "WindowsToolbox-FPS-test";
+    // Each test its own: they run side by side.
+    public static readonly string FanBus = "Local\\WindowsToolbox." + Path.GetFileName(Environment.GetEnvironmentVariable("HM_FAKE"));
+    static readonly string[] Buses = { FanBus };
+#else
+    public const string FpsSession = "WindowsToolbox-FPS", FanBus = "Global\\Access_ISABUS.HTP.Method";
+    // The other mutexes LHM takes for a moment (Mutexes.cs).
+    static readonly string[] Buses = { FanBus, "Global\\Access_PCI", "Global\\Access_EC", "Global\\RazerReadWriteGuardMutex", "Global\\Access_USB_Sensors" };
+#endif
+
+    // Lets go of a mutex, however often this thread has taken it.
+    public static void Free(Mutex mutex)
+    {
+        try { while (true) mutex.ReleaseMutex(); }
+        catch (ApplicationException) { }
+    }
+
+    // LHM has just thrown on this thread. It gives its mutexes back only when all goes well, and this process lives on: the
+    // guard's thread and every other hardware program would be kept from that bus until it ends.
+    public static void FreeAll()
+    {
+        foreach (string name in Buses)
+            try { using (var mutex = Mutex.OpenExisting(name)) Free(mutex); }
+            catch (Exception) { }
+    }
+}
 
 static class Bridge
 {
@@ -97,6 +137,8 @@ static class Bridge
     {
         var security = new PipeSecurity();
         security.AddAccessRule(new PipeAccessRule(WindowsIdentity.GetCurrent().User, PipeAccessRights.FullControl, AccessControlType.Allow));
+        // Not over the network, not even with this user's password (the kit's pipes refuse that too).
+        security.AddAccessRule(new PipeAccessRule(new SecurityIdentifier(WellKnownSidType.NetworkSid, null), PipeAccessRights.FullControl, AccessControlType.Deny));
         using (var pipe = new NamedPipeServerStream(name, PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous, 65536, 65536, security))
         {
             var waiting = pipe.BeginWaitForConnection(null, null);
@@ -139,6 +181,12 @@ class Session
 
     Computer pc;
     volatile bool opening;
+    // The connection is gone: no further group is opened.
+    volatile bool closing;
+    // The groups that could not be opened, each with its reason: sent with every reading. Also its own lock.
+    readonly List<string> openErrors = new List<string>();
+    // The processor's or the graphics cards' group is among them.
+    volatile bool heatUnknown;
     readonly PmTable pmTable = new PmTable();
     readonly Fps fps = new Fps();
 
@@ -160,8 +208,14 @@ class Session
     // The controlled fans: the Control sensor's id and the control itself, so that handing them back needs no search
     // through the hardware, and no lock if it must do without one.
     readonly ConcurrentDictionary<string, IControl> taken = new ConcurrentDictionary<string, IControl>();
-    // When each processor and graphics card was read last (Stopwatch ticks), by id. Under `lhm`, like the two below.
+    // Those of them that should be back already, but LHM may not have got through to the fan: tried again (`Again`).
+    readonly ConcurrentDictionary<string, bool> owed = new ConcurrentDictionary<string, bool>();
+    // When the bus of the fan chip was waited for in vain (Stopwatch ticks, 0 = it was free the last time).
+    long busyAt;
+    // When each processor and graphics card was read last (Stopwatch ticks), by id. Under `lhm`, like the three below.
     readonly Dictionary<string, long> read = new Dictionary<string, long>();
+    // The processors, graphics cards and motherboards that could not be read the last time, by id.
+    readonly HashSet<string> unread = new HashSet<string>();
     Emergency.State heat;
     string why;
     // The guard's timer, while it is needed. Under a lock of its own: a command that hangs with `lhm` must not stop it.
@@ -174,6 +228,18 @@ class Session
     public static Dictionary<string, object> Error(string message)
     {
         return new Dictionary<string, object> { { "type", "error" }, { "message", message } };
+    }
+
+    // What went wrong, in one line. Reflection (a group's switch) wraps the error in one of its own.
+    static string Why(Exception ex)
+    {
+        ex = ex.GetBaseException();
+        return ex.GetType().Name + ": " + ex.Message;
+    }
+
+    static bool Real(float value)
+    {
+        return !float.IsNaN(value) && !float.IsInfinity(value);
     }
 
     static Dictionary<string, object> Ok()
@@ -228,13 +294,25 @@ class Session
         return list;
     }
 
-    static void Enable(Computer pc, List<string> groups)
+    // Each group by itself: one that fails while it looks for its devices must not keep the others away, and on the thread that
+    // adds the later ones an error nobody catches would end the bridge.
+    void Enable(Computer computer, List<string> groups)
     {
         foreach (string group in groups)
         {
-            // Older LHM versions do not know every group.
-            PropertyInfo property = typeof(Computer).GetProperty(group);
-            if (property != null && property.PropertyType == typeof(bool)) property.SetValue(pc, true, null);
+            if (closing) return;
+            try
+            {
+                // Older LHM versions do not know every group.
+                PropertyInfo property = typeof(Computer).GetProperty(group);
+                if (property != null && property.PropertyType == typeof(bool)) property.SetValue(computer, true, null);
+            }
+            catch (Exception ex)
+            {
+                Shared.FreeAll();
+                if (group == "IsCpuEnabled" || group == "IsGpuEnabled") heatUnknown = true;
+                lock (openErrors) openErrors.Add(group + ": " + Why(ex));
+            }
         }
     }
 
@@ -243,9 +321,11 @@ class Session
         var answer = Ok();
         if (pc == null)
         {
-            pc = new Computer();
+            // Opened without any group; an open one adds each as soon as it is switched on.
+            var empty = new Computer();
+            empty.Open();
+            pc = empty;
             Enable(pc, groups);
-            pc.Open();
             answer["elevated"] = new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator);
             answer["version"] = typeof(Computer).Assembly.GetName().Version.ToString();
             return answer;
@@ -277,33 +357,87 @@ class Session
 
     Dictionary<string, object> Read(HashSet<string> types)
     {
+        // Asked before the devices: the other way round the last groups could be ready in between, and be missing in an answer
+        // that says everything is open.
+        bool still = opening;
         var hardware = new List<object>();
+        var errors = new List<string>();
+        lock (openErrors) errors.AddRange(openErrors);
         if (pc != null)
         {
             foreach (var top in pc.Hardware)
             {
                 if (types != null && !types.Contains(top.HardwareType.ToString())) continue;
-                foreach (var hw in Walk(top))
-                {
-                    Update(hw);
-                    var sensors = new List<object>();
-                    foreach (var s in hw.Sensors)
-                    {
-                        if (!s.Value.HasValue || float.IsNaN(s.Value.Value) || float.IsInfinity(s.Value.Value)) continue;
-                        var sensor = new Dictionary<string, object> {
-                            { "id", s.Identifier.ToString() }, { "type", s.SensorType.ToString() }, { "name", s.Name }, { "value", s.Value.Value } };
-                        if (s.Control != null)
-                            sensor["control"] = new Dictionary<string, object> {
-                                { "min", s.Control.MinSoftwareValue }, { "max", s.Control.MaxSoftwareValue }, { "mode", s.Control.ControlMode.ToString() } };
-                        sensors.Add(sensor);
-                    }
-                    hardware.Add(new Dictionary<string, object> {
-                        { "id", hw.Identifier.ToString() }, { "type", hw.HardwareType.ToString() }, { "name", hw.Name },
-                        { "parent", hw.Parent == null ? null : hw.Parent.Identifier.ToString() }, { "sensors", sensors } });
-                }
+                foreach (var hw in Walk(top)) hardware.Add(Values(hw, errors));
             }
         }
-        return new Dictionary<string, object> { { "type", "values" }, { "opening", opening }, { "hardware", hardware } };
+        Again();
+        return new Dictionary<string, object> {
+            { "type", "values" }, { "opening", still }, { "hardware", hardware }, { "errors", errors }, { "blind", Blind } };
+    }
+
+    // One device. One that cannot be read must not take the others along: it stays in the list (its sub-devices need their
+    // parent), but without any value – an old temperature would mislead the fan curves.
+    Dictionary<string, object> Values(IHardware hw, List<string> errors)
+    {
+        string id = hw.Identifier.ToString();
+        var sensors = new List<object>();
+        try
+        {
+            Update(hw);
+            foreach (var s in hw.Sensors)
+            {
+                float? value = s.Value;
+                if (!value.HasValue || !Real(value.Value)) continue;
+                var sensor = new Dictionary<string, object> {
+                    { "id", s.Identifier.ToString() }, { "type", s.SensorType.ToString() }, { "name", s.Name ?? "" }, { "value", value.Value } };
+                // NaN is no JSON: it would make the whole answer unreadable.
+                if (s.Control != null && HasLimits(s.Control))
+                    sensor["control"] = new Dictionary<string, object> {
+                        { "min", s.Control.MinSoftwareValue }, { "max", s.Control.MaxSoftwareValue }, { "mode", s.Control.ControlMode.ToString() } };
+                sensors.Add(sensor);
+            }
+            unread.Remove(id);
+        }
+        catch (Exception ex)
+        {
+            sensors.Clear();
+            errors.Add(id + ": " + Why(ex));
+            Unreadable(hw);
+        }
+        return new Dictionary<string, object> {
+            { "id", id }, { "type", hw.HardwareType.ToString() }, { "name", hw.Name ?? "" },
+            { "parent", hw.Parent == null ? null : hw.Parent.Identifier.ToString() }, { "sensors", sensors } };
+    }
+
+    static bool HasLimits(IControl control)
+    {
+        return Real(control.MinSoftwareValue) && Real(control.MaxSoftwareValue);
+    }
+
+    // Something the fans depend on cannot be read: nobody may set them. (Any other device, a power supply for one, has nothing
+    // to do with them.)
+    bool Blind
+    {
+        get { return heatUnknown || unread.Count > 0; }
+    }
+
+    // This device could not be read. If it says how hot it is, or has the fans on it, every fan goes back (`Again`, at the end of
+    // the same reading): the monitor may follow another temperature and would not notice.
+    void Unreadable(IHardware hw)
+    {
+        Shared.FreeAll();
+        if (Temperature(hw) == null && hw.HardwareType != HardwareType.Motherboard && hw.HardwareType != HardwareType.SuperIO) return;
+        unread.Add(hw.Identifier.ToString());
+    }
+
+    // After every reading, the monitor's and the guard's: the fans nobody may control now go back, and those whose way back did
+    // not work are tried again.
+    void Again()
+    {
+        bool all = Blind || heat.HandedBack;
+        var back = taken.Where(t => all || owed.ContainsKey(t.Key)).Select(t => t.Value).ToList();
+        if (back.Count > 0) Back(back);
     }
 
     List<IControl> Controls(List<string> ids)
@@ -319,70 +453,123 @@ class Session
     Dictionary<string, object> SetFan(List<string> ids, float pct)
     {
         if (heat.HandedBack) return Error(TooHot + why);
+        if (Blind) return Error("a processor, a graphics card or the motherboard cannot be read");
+        // Math.Min and Math.Max below would hand it through to the fan.
+        if (!Real(pct)) return Error("the speed is not a number");
         var controls = Controls(ids);
         if (controls.Count != ids.Count) return Error("not every fan control was found");
+        if (!controls.All(HasLimits)) return Error("a fan control without limits");
+        bool busy = false;
         try
         {
-            foreach (var c in controls)
+            // With the bus, like the way back: else LHM may do nothing, without a word, and the same speed told once more (100 %
+            // because it is hot) is no change to it – the fan would never get it.
+            WithBus(controls, free =>
             {
-                float value = Math.Max(c.MinSoftwareValue, Math.Min(c.MaxSoftwareValue, pct));
-                taken[c.Sensor.Identifier.ToString()] = c;
-                c.SetSoftware(value);
-            }
+                foreach (var c in controls)
+                {
+                    if (!free && OnBoard(c)) { busy = true; continue; }
+                    string id = c.Sensor.Identifier.ToString();
+                    float value = Math.Max(c.MinSoftwareValue, Math.Min(c.MaxSoftwareValue, pct));
+                    taken[id] = c;
+                    c.SetSoftware(value);
+                    bool gone;
+                    owed.TryRemove(id, out gone);
+                }
+            });
         }
+        catch (Exception) { Shared.FreeAll(); throw; }
         finally
         {
             // Also if one of them failed: the others are set.
             lock (guarding)
                 if (guard == null && taken.Count > 0) guard = new Timer(Guard, null, GuardEvery, Timeout.Infinite);
         }
-        return Ok();
+        return busy ? Error("another program keeps the fan chip busy") : Ok();
     }
 
     Dictionary<string, object> Release(List<string> ids)
     {
         Back(Controls(ids));
-        return Ok();
+        return ids.Any(owed.ContainsKey) ? Error("the fan chip did not take it – the bridge goes on trying") : Ok();
     }
 
-    // Hands these back. LHM waits only 10 ms for the bus of the motherboard's fan chip and then does nothing, without a
-    // word, and HWiNFO and others use that bus too. So this takes the mutex they share first: LHM, on the same thread, then
-    // always gets it.
-    void Back(IEnumerable<IControl> controls)
+    static bool OnBoard(IControl control)
+    {
+        return !control.Sensor.Identifier.ToString().StartsWith("/gpu");
+    }
+
+    // LHM waits only 10 ms for the bus of the motherboard's fan chip and then does nothing, without a word, and HWiNFO and
+    // others use that bus too. So this takes the mutex they share first: LHM, on the same thread, then always gets it.
+    // `work` is told whether it does. Without a fan of the board nobody waits, and hardly anybody just after it was in vain: a
+    // program that never lets go would hold up the taskbar for seconds, fan by fan.
+    void WithBus(List<IControl> controls, Action<bool> work)
     {
         Mutex bus = null;
-        bool held = false;
+        bool free = true;
         try
         {
-            try
-            {
-                bus = Mutex.OpenExisting("Global\\Access_ISABUS.HTP.Method");
-                held = bus.WaitOne(2000);
-            }
-            catch (AbandonedMutexException) { held = true; }
-            catch (Exception) { }
-            // The graphics card last: if its driver hangs, the board's fans are back already.
-            foreach (var c in controls.OrderBy(x => x.Sensor.Identifier.ToString().StartsWith("/gpu")))
-            {
-                // One that fails must not keep the others from it.
-                try { c.SetDefault(); } catch (Exception) { }
-                IControl gone;
-                taken.TryRemove(c.Sensor.Identifier.ToString(), out gone);
-            }
+            if (controls.Any(OnBoard))
+                try
+                {
+                    bus = Mutex.OpenExisting(Shared.FanBus);
+                    bool lately = busyAt != 0 && Stopwatch.GetTimestamp() - busyAt < Fresh;
+                    free = bus.WaitOne(lately ? 50 : 2000);
+                    if (free) busyAt = 0;
+                    else if (!lately) busyAt = Stopwatch.GetTimestamp();
+                }
+                // Its owner ended without giving it back: now it is ours. No such mutex: nobody to wait for.
+                catch (Exception) { }
+            work(free);
         }
         finally
         {
-            if (held) bus.ReleaseMutex();
-            if (bus != null) bus.Dispose();
+            if (bus != null)
+            {
+                Shared.Free(bus);
+                bus.Dispose();
+            }
         }
     }
 
-    // Every controlled fan back. Waits at most `wait` ms for a command that uses LHM, then does without: one that hangs
+    // Hands these back. One LHM did not surely get through to stays in `taken`, so that the guard goes on, and is `owed`.
+    void Back(List<IControl> controls)
+    {
+        WithBus(controls, free =>
+        {
+            // The graphics card last: if its driver hangs, the board's fans are back already.
+            foreach (var c in controls.OrderBy(x => !OnBoard(x)))
+            {
+                string id = c.Sensor.Identifier.ToString();
+                bool sure = free || !OnBoard(c);
+                // One that fails must not keep the others from it.
+                try
+                {
+                    // To LHM this one is back already, and it would do nothing: taken once more first, at full speed.
+                    if (sure && owed.ContainsKey(id)) c.SetSoftware(Real(c.MaxSoftwareValue) ? c.MaxSoftwareValue : 100);
+                    c.SetDefault();
+                }
+                catch (Exception) { sure = false; }
+                if (!sure)
+                {
+                    if (taken.ContainsKey(id)) owed[id] = true;
+                    continue;
+                }
+                IControl gone;
+                taken.TryRemove(id, out gone);
+                bool was;
+                owed.TryRemove(id, out was);
+            }
+        });
+    }
+
+    // The last chance: every controlled fan back. Waits at most `wait` ms for a command that uses LHM, then does without: one that hangs
     // must not be able to prevent it.
     public void HandBack(int wait)
     {
+        busyAt = 0;
         bool mine = Monitor.TryEnter(lhm, wait);
-        try { Back(taken.Values); }
+        try { Back(taken.Values.ToList()); }
         finally { if (mine) Monitor.Exit(lhm); }
     }
 
@@ -429,10 +616,8 @@ class Session
             bool before = heat.HandedBack;
             heat = Emergency.Next(heat, cpu, gpu);
             if (heat.HandedBack && !before)
-            {
                 why = string.Format("processor {0} °C, graphics card {1} °C – every fan is back with the board and the card until it has cooled down", Whole(cpu), Whole(gpu));
-                HandBack(0);
-            }
+            Again();
             return true;
         }
         finally { Monitor.Exit(lhm); }
@@ -472,16 +657,20 @@ class Session
         {
             string[] names = Temperature(hw);
             if (names == null) continue;
-            long last;
-            if (!read.TryGetValue(hw.Identifier.ToString(), out last) || Stopwatch.GetTimestamp() - last > Fresh)
-                try { Update(hw); } catch (Exception) { continue; }
             float? value = null;
-            foreach (string name in names)
+            try
             {
-                foreach (var s in hw.Sensors)
-                    if (value == null && s.SensorType == SensorType.Temperature && s.Name == name) value = s.Value;
-                if (value != null) break;
+                long last;
+                if (!read.TryGetValue(hw.Identifier.ToString(), out last) || Stopwatch.GetTimestamp() - last > Fresh) Update(hw);
+                foreach (string name in names)
+                {
+                    foreach (var s in hw.Sensors)
+                        if (value == null && s.SensorType == SensorType.Temperature && s.Name == name) value = s.Value;
+                    if (value != null) break;
+                }
             }
+            // The others are still looked at.
+            catch (Exception) { Unreadable(hw); continue; }
             if (value == null) continue;
             if (hw.HardwareType == HardwareType.Cpu) cpu = cpu == null ? value : Math.Max(cpu.Value, value.Value);
             else gpu = gpu == null ? value : Math.Max(gpu.Value, value.Value);
@@ -491,13 +680,19 @@ class Session
     // The connection is gone: first every fan back, then the rest is closed (LHM hands back once more what it set).
     public void Close()
     {
+        closing = true;
         HandBack(5000);
+        // One more try for those that did not get through.
+        if (!owed.IsEmpty) HandBack(5000);
         lock (guarding)
         {
             if (guard != null) guard.Dispose();
             guard = null;
         }
         try { fps.Stop(); } catch (Exception) { }
+        // Groups are still being added (the RAM alone takes seconds): LHM must not be closed under them, and waiting would keep the
+        // pipe from the next bridge. The process ends now and takes them along.
+        if (opening) return;
         // The guard hangs with it: nothing left to do, the process ends without closing LHM.
         if (!Monitor.TryEnter(lhm, 5000)) return;
         try
@@ -615,7 +810,7 @@ class PmTable
 // 64-bit Windows; on 32-bit it refuses).
 class Fps
 {
-    const string Name = "WindowsToolbox-FPS";
+    const string Name = Shared.FpsSession;
     static readonly Guid Dxgi = new Guid("CA11C036-0102-4A2D-A6AD-F03CFED5D3C9");
     static readonly Guid D3d9 = new Guid("783ACA0A-790E-4D7F-8451-AA850511C6B9");
     static readonly Guid DxgKrnl = new Guid("802EC45A-1E99-4B83-9920-87C98277BA9D");
@@ -917,7 +1112,13 @@ static class Drives
     static object Number(dynamic value)
     {
         if (value == null) return null;
-        try { return Convert.ToDouble(value); } catch (Exception) { return null; }
+        try
+        {
+            double number = Convert.ToDouble(value);
+            // Neither is JSON: one of them would make the whole answer unreadable.
+            return double.IsNaN(number) || double.IsInfinity(number) ? null : (object)number;
+        }
+        catch (Exception) { return null; }
     }
 
     static string Text(dynamic value)
@@ -957,7 +1158,10 @@ static class Drives
             }
             catch (Exception ex)
             {
-                errors.Add(Text(s.Model) + ": " + ex.Message);
+                // Its name may be what fails.
+                string model = "?";
+                try { model = Text(s.Model); } catch (Exception) { }
+                errors.Add(model + ": " + ex.Message);
             }
         }
         return new Dictionary<string, object> { { "type", "drives" }, { "drives", drives }, { "errors", errors } };
