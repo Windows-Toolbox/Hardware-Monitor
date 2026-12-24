@@ -49,7 +49,7 @@ word of your own when you start the built exe for a try: then it stays apart fro
   minute (measured 2026-12-20: the card costs the bridge ~25 ms, the drives ~16 ms, the rest ~8 ms per round). All of
   it goes into each value's minimum, maximum and last hour (`history.rs`) – in memory only, nothing is written to the
   disk, and gone when the monitor ends. Efficiency mode while
-  idle. It controls the fans, logs the power and reads the smart plug.
+  the detail window is closed and no fan is controlled. It controls the fans, logs the power and reads the smart plug.
 - **The detail window** (`window.rs`) says over its pipe what it shows; the monitor then reads that each round and
   sends it. Closing the window gives all its memory back.
 - **The bridge** (`bridge\LhmBridge.cs`) is the only part with admin rights. It hands the fans back by itself in every

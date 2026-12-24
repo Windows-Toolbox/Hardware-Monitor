@@ -96,6 +96,8 @@ pub fn run(tab: Option<String>) {
     }
     app.send_want(false);
     let _ = first_rx.recv_timeout(Duration::from_secs(5));
+    // Only the first one counts; without a receiver the later ones are not kept.
+    drop(first_rx);
     let settings = lock(&shared).state.as_ref().map(|s| s.settings.clone()).unwrap_or_default();
     kit::i18n::set_language(if settings.language.is_empty() { "en" } else { &settings.language });
 
@@ -129,19 +131,22 @@ fn window_title(private: bool) -> String {
 /// at).
 fn placement(saved: &str) -> ([f32; 2], [f32; 2]) {
     let scale = ui::system_scale();
-    let parse = || -> Option<[i32; 4]> {
-        let (size, rest) = saved.split_once('+')?;
-        let (w, h) = size.split_once('x')?;
-        let i = rest.find(['+', '-'])?;
-        let (x, y) = (&rest[..i], rest[i..].trim_start_matches('+'));
-        Some([w.parse().ok()?, h.parse().ok()?, x.parse().ok()?, y.parse().ok()?])
-    };
-    if let Some([w, h, x, y]) = parse()
+    if let Some([w, h, x, y]) = parse_place(saved)
         && ui::work_area(x + w / 2, y + h / 2).is_some()
     {
         return ([w as f32 / scale, h as f32 / scale], [x as f32 / scale, y as f32 / scale]);
     }
     ui::bottom_right(SIZE)
+}
+
+/// "WxH+X+Y" as four numbers. X and Y are negative on a screen left of or above the main one ("800x600+-1200+40").
+fn parse_place(saved: &str) -> Option<[i32; 4]> {
+    let (size, rest) = saved.split_once('+')?;
+    let (w, h) = size.split_once('x')?;
+    // The sign of X is not its end.
+    let i = rest.char_indices().skip(1).find(|(_, c)| matches!(c, '+' | '-'))?.0;
+    let (x, y) = (&rest[..i], rest[i..].trim_start_matches('+'));
+    Some([w.parse().ok()?, h.parse().ok()?, x.parse().ok()?, y.parse().ok()?])
 }
 
 /// How long a clicked privacy switch is shown before the monitor's word counts again.
@@ -803,8 +808,12 @@ impl App {
                         if (resp.clicked() && pointer.is_some_and(|p| arrow.expand2(egui::vec2(4.0, 0.0)).contains(p))) || resp.double_clicked() {
                             toggled = Some(row.key.clone());
                         }
-                        let button = egui::Rect::from_min_max(egui::pos2(rect.max.x - 84.0, rect.min.y + 1.0), egui::pos2(rect.max.x - 4.0, rect.max.y - 1.0));
-                        let b = ui.put(button, egui::Button::new(RichText::new(format!("⧉  {}", t!("hw.copy"))).size(12.0)));
+                        // As wide as its text needs it, in every language.
+                        let text = format!("⧉  {}", t!("hw.copy"));
+                        let wide = painter.layout_no_wrap(text.clone(), FontId::proportional(12.0), text_color).size().x + 2.0 * ui.spacing().button_padding.x + 2.0;
+                        let button = egui::Rect::from_min_max(egui::pos2(rect.max.x - 4.0 - wide.max(80.0), rect.min.y + 1.0), egui::pos2(rect.max.x - 4.0, rect.max.y - 1.0));
+                        let b = ui.put(button, egui::Button::new(RichText::new(text).size(12.0)).wrap_mode(egui::TextWrapMode::Extend));
+                        ctx.accesskit_node_builder(b.id, |node| node.set_description(row.text.as_str()));
                         if b.hovered() {
                             hover = Some(Hover { explain: t!(if self.hw_overview { "hw.copy.overview" } else { "hw.copy.details" }, category = row.text) });
                         }
@@ -913,6 +922,31 @@ impl App {
                             hover = Some(Hover { explain: text });
                         }
                     }
+                }
+                let more = match &row.kind {
+                    RowKind::Device { count: Some(count), .. } | RowKind::Section { count } => count.to_string(),
+                    RowKind::Info { value, .. } => value.clone(),
+                    RowKind::Value { sensor, second, device } => {
+                        let mut words = vec![shown(ui, settings, sensor, second, device).0];
+                        words.extend(second.as_ref().map(|s| fmt_value(&s.kind, s.value)));
+                        if let (Some(lo), Some(hi), true, None) = (sensor.min, sensor.max, extremes, second) {
+                            words.push(t!("chart.min_max", min = fmt_value(&sensor.kind, lo), max = fmt_value(&sensor.kind, hi)));
+                        }
+                        words.join(", ")
+                    }
+                    _ => String::new(),
+                };
+                if row.kind.folds() {
+                    let folded = self.folded(row);
+                    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::DisclosureTriangle, ui.is_enabled(), &row.text));
+                    describe(ui, resp.id, &more);
+                    ui::says_folding(ui, resp.id, !folded);
+                    // By keyboard or screen reader there is no arrow to aim at: the row folds.
+                    if ui::fold_asked(ui, resp.id) == Some(folded) || pressed(&resp) {
+                        toggled = Some(row.key.clone());
+                    }
+                } else {
+                    says(ui, &resp, selected, &row.text, &more);
                 }
                 if over_copyable.is_some() {
                     ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -1095,6 +1129,30 @@ impl App {
     }
 }
 
+/// A click by keyboard or screen reader, not with the mouse.
+fn pressed(resp: &egui::Response) -> bool {
+    resp.clicked() && !resp.clicked_by(egui::PointerButton::Primary)
+}
+
+fn describe(ui: &egui::Ui, id: egui::Id, more: &str) {
+    if !more.is_empty() {
+        ui.ctx().accesskit_node_builder(id, |node| node.set_description(more));
+    }
+}
+
+/// Tells a screen reader what a row painted by hand says: one of several to choose from, its name, and what else
+/// stands in it.
+pub fn says(ui: &egui::Ui, resp: &egui::Response, selected: bool, name: &str, more: &str) {
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::ListBoxOption, ui.is_enabled(), selected, name));
+    ui.ctx().accesskit_node_builder(resp.id, |node| node.set_selected(selected));
+    describe(ui, resp.id, more);
+}
+
+/// The same for a line that is only read.
+pub fn says_line(ui: &egui::Ui, resp: &egui::Response, text: &str) {
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, ui.is_enabled(), text));
+}
+
 /// Where the columns of a value row end (right edges; the arrow's middle).
 struct Columns {
     now: f32,
@@ -1200,9 +1258,66 @@ fn with_fan_names(mut rows: Vec<Row>, fans: &[link::Fan]) -> Vec<Row> {
     rows
 }
 
+/// Draws a view without a window and hands out what a screen reader gets – for the tests of the views.
+#[cfg(test)]
+pub(crate) mod testing {
+    use eframe::egui::{self, Event, Role, accesskit::Node};
+
+    pub struct Screen {
+        pub ctx: egui::Context,
+        out: egui::FullOutput,
+    }
+
+    impl Screen {
+        pub fn new() -> Screen {
+            let ctx = egui::Context::default();
+            ctx.enable_accesskit();
+            kit::ui::theme(&ctx, "dark", 1.0);
+            Screen { ctx, out: Default::default() }
+        }
+
+        pub fn draw(&mut self, events: Vec<Event>, ui: impl FnMut(&mut egui::Ui)) {
+            let screen_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(560.0, 640.0)));
+            self.out = self.ctx.run_ui(egui::RawInput { screen_rect, events, ..Default::default() }, ui);
+            self.out.textures_delta.clear();
+        }
+
+        fn nodes(&self) -> impl Iterator<Item = &(egui::accesskit::NodeId, Node)> {
+            self.out.platform_output.accesskit_update.iter().flat_map(|u| &u.nodes)
+        }
+
+        /// Every widget with this role: its name and its description.
+        pub fn all(&self, role: Role) -> Vec<(String, String)> {
+            let text = |t: Option<&str>| t.unwrap_or_default().to_string();
+            self.nodes().filter(|(_, n)| n.role() == role).map(|(_, n)| (text(n.label().or(n.value())), text(n.description()))).collect()
+        }
+
+        pub fn named(&self, name: &str) -> &Node {
+            &self.nodes().find(|(_, n)| n.label() == Some(name)).unwrap_or_else(|| panic!("no {name:?}")).1
+        }
+
+        /// What a screen reader asks of the widget with this name.
+        pub fn ask(&self, name: &str, action: egui::accesskit::Action) -> Vec<Event> {
+            let target_node = self.nodes().find(|(_, n)| n.label() == Some(name)).unwrap_or_else(|| panic!("no {name:?}")).0;
+            vec![Event::AccessKitActionRequest(egui::accesskit::ActionRequest { action, target_tree: egui::accesskit::TreeId::ROOT, target_node, data: None })]
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_place_left_of_the_main_screen() {
+        assert_eq!(parse_place("800x600+120+40"), Some([800, 600, 120, 40]));
+        assert_eq!(parse_place("800x600+-1200+40"), Some([800, 600, -1200, 40]));
+        assert_eq!(parse_place("800x600+-1200+-40"), Some([800, 600, -1200, -40]));
+        assert_eq!(parse_place("800x600+120-40"), Some([800, 600, 120, -40]));
+        for broken in ["", "800x600", "800x600+", "800x600+-", "800x600+5", "ax6+1+1", "800x600+ü+1"] {
+            assert_eq!(parse_place(broken), None, "{broken}");
+        }
+    }
 
     #[test]
     fn since_when() {

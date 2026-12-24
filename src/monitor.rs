@@ -180,11 +180,13 @@ struct PlugState {
     next_look: Option<Instant>,
     /// The address it was asked for ("" = found by itself).
     wanted: String,
+    /// The plug that was found: after an error only this one is taken again, not another one in the house.
+    serial: String,
 }
 
 impl PlugState {
     fn new() -> PlugState {
-        PlugState { plug: None, name: String::new(), next_look: None, wanted: String::new() }
+        PlugState { plug: None, name: String::new(), next_look: None, wanted: String::new(), serial: String::new() }
     }
 
     /// One reading – finding the plug first if needed.
@@ -204,7 +206,7 @@ impl PlugState {
             }
             self.next_look = Some(Instant::now() + LOOK_AGAIN);
             let found = if wanted.is_empty() {
-                plug::discover(Duration::from_secs(2)).map(|(ip, info)| (ip, Some(info)))
+                plug::discover(Duration::from_secs(2), &self.serial).map(|(ip, info)| (ip, Some(info)))
             } else {
                 wanted.parse::<Ipv4Addr>().ok().map(|ip| (ip, None))
             };
@@ -214,6 +216,7 @@ impl PlugState {
             };
             let mut p = Plug::new(ip);
             let info = info.or_else(|| p.info().ok());
+            self.serial = info.as_ref().map(|i| i.serial.clone()).unwrap_or_default();
             self.name = info.map(|i| i.name()).unwrap_or_else(|| t!("plug.default_name"));
             app::log(&format!("smart plug: {} at {ip}", self.name));
             self.plug = Some(p);
@@ -221,7 +224,8 @@ impl PlugState {
         let name = if q.name.is_empty() { self.name.clone() } else { q.name.clone() };
         let p = self.plug.as_mut().expect("there");
         match p.values() {
-            Ok(v) => {
+            Ok(mut v) => {
+                v.serial = self.serial.clone();
                 let line = t!("plug.reading", name = name, address = p.address, watts = energy::num(v.watts, 0), volts = energy::num(v.volts, 0), kwh = energy::num(v.kwh, 2));
                 (Some(v.clone()), PlugView { line, health: if v.on { Health::Ok } else { Health::Warn }, watts: Some(v.watts) })
             }
@@ -264,6 +268,16 @@ fn forget_fans(rt: &Runtime<Monitor>) {
     });
 }
 
+/// Windows' efficiency mode: "auto" = while the detail window is closed and no fan is controlled. With the lowest
+/// priority the fans would react late just when the processor is busy.
+fn efficient(mode: &str, window_open: bool, fans: bool) -> bool {
+    match mode {
+        "off" => false,
+        "on" => true,
+        _ => !window_open && !fans,
+    }
+}
+
 /// Runs until the program is stopped.
 pub fn run(rt: &Runtime<Monitor>) {
     publish(rt, Report::starting());
@@ -272,6 +286,7 @@ pub fn run(rt: &Runtime<Monitor>) {
     // Likewise: a pump that stands still after a new connection turned before it.
     let mut pump_watch = fans::PumpWatch::default();
     while wanted(rt) {
+        crate::delete_logs_if_asked(rt);
         crate::do_orders(rt, None);
         if !setup::pending(bridge::ID, &bridge::steps()).is_empty() {
             forget_fans(rt);
@@ -360,9 +375,9 @@ fn session(rt: &Runtime<Monitor>, b: &Bridge, history: &mut History, pump_watch:
         for ids in rt.with(|p, _| std::mem::take(&mut p.resets)) {
             history.reset(&ids, seconds(SystemTime::now()));
         }
-        let s = rt.with(|_, s| s.clone());
+        let s = rt.with(|_, s| s.clone()).checked();
         let fan_config: &Map<String, Value> = &s.fan_control;
-        let on = s.efficiency_mode != "off";
+        let on = efficient(&s.efficiency_mode, rt.with(|p, _| p.window.is_some()), controller.wanted(fan_config));
         if efficiency != Some(on) {
             kit::process::efficiency_mode(on);
             efficiency = Some(on);
@@ -459,7 +474,7 @@ fn session(rt: &Runtime<Monitor>, b: &Bridge, history: &mut History, pump_watch:
         let values = s.plug.then(|| plug.get_or_insert_with(PlugReader::start).read(PlugQuestion::of(&s))).flatten();
         let (plug_view, plug_own_name) = plug.as_ref().map(|p| (p.view.clone(), p.name.clone())).unwrap_or_default();
         if let (Some((v, read_at)), true) = (&values, s.energy_logging) {
-            plug_log.add(v.kwh, *read_at);
+            plug_log.add(&v.serial, v.kwh, *read_at);
         }
         if let Some((v, _)) = &values {
             history.record(link::OWN_PLUG, v.watts, unix);
@@ -710,11 +725,12 @@ fn session(rt: &Runtime<Monitor>, b: &Bridge, history: &mut History, pump_watch:
         }
         rt.sleep(every);
     };
-    // Every fan back before the connection closes (the bridge would do it too – this way the log says so).
-    controller.release_all(&mut Through(b));
+    // The logs first: when Windows shuts down there are only three seconds, and handing the fans back can take longer.
     energy.save();
     plug_log.save();
     minutes.save();
+    // Every fan back before the connection closes (the bridge would do it too – this way the log says so).
+    controller.release_all(&mut Through(b));
     result
 }
 
@@ -857,6 +873,13 @@ fn summary(s: &Settings, estimate: f64, cpu_gpu: f64, plug: Option<f64>, energy:
 mod tests {
     use super::*;
 
+    #[test]
+    fn efficient_only_while_nobody_waits_for_it() {
+        assert_eq!([(false, false), (true, false), (false, true), (true, true)].map(|(window, fans)| efficient("auto", window, fans)), [true, false, false, false]);
+        assert!(efficient("on", true, true) && !efficient("off", false, false));
+    }
+
+
     /// The real thing on a PC that is set up: `cargo test real -- --ignored --nocapture`. Starts the bridge through
     /// its task, reads like the monitor does, looks for the plug – and sets no fan.
     #[test]
@@ -890,7 +913,7 @@ mod tests {
         let drives = b.ask(json!({"cmd": "drives"})).unwrap();
         println!("{} drives", drives["drives"].as_array().map_or(0, Vec::len));
         drop(b);
-        let found = plug::discover(Duration::from_secs(2));
+        let found = plug::discover(Duration::from_secs(2), "");
         println!("plug: {found:?}");
         if let Some((ip, info)) = found {
             let mut p = Plug::new(ip);

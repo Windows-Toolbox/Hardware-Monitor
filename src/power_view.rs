@@ -383,7 +383,8 @@ impl PowerView {
         let colors = part_colors(ui);
         let font = FontId::proportional(11.0);
 
-        let decimals = if axis.decimals == 2 || step < 0.1 { 2 } else if step < 1.0 { 1 } else { 0 };
+        // Money always with cents.
+        let decimals = energy::step_decimals(step).max(if axis.decimals == 2 { 2 } else { 0 });
         let mut tick = 0.0;
         while tick <= top + step / 1000.0 {
             let y = y_of(tick);

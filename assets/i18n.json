@@ -4,7 +4,7 @@
     "en": "Setup"
   },
   "page.setup.text": {
-    "de": "Der Monitor läuft ohne Adminrechte. Nur ein kleiner Teil braucht sie: die Brücke zu LibreHardwareMonitor, die die Sensoren liest und die Lüfter steuert. „Einrichten“ installiert den Treiber PawnIO, legt die Brücke und LibreHardwareMonitor nach {folder} – dort darf nur ein Admin schreiben – und trägt die Aufgabe {task} ein, die die Brücke ohne Nachfrage startet. Windows fragt dafür einmal nach Adminrechten.",
+    "de": "Der Monitor läuft ohne Admin-Rechte. Nur ein kleiner Teil braucht sie: die Brücke zu LibreHardwareMonitor, die die Sensoren liest und die Lüfter steuert. „Einrichten“ installiert den Treiber PawnIO, legt die Brücke und LibreHardwareMonitor nach {folder} – dort darf nur ein Admin schreiben – und trägt die Aufgabe {task} ein, die die Brücke ohne Nachfrage startet. Windows fragt dafür einmal nach Admin-Rechten.",
     "en": "The monitor runs without admin rights. Only a small part needs them: the bridge to LibreHardwareMonitor, which reads the sensors and controls the fans. “Set up” installs the driver PawnIO, puts the bridge and LibreHardwareMonitor into {folder} – only an admin can write there – and registers the task {task}, which starts the bridge without a prompt. Windows asks for admin rights once."
   },
   "page.setup.there": {
@@ -60,8 +60,8 @@
     "en": "Off"
   },
   "page.efficiency.info": {
-    "de": "Effizienzmodus von Windows 11 (grünes Blatt im Task-Manager). Automatisch: an, solange das Detailfenster zu ist. Immer an: auch bei offenem Fenster, am sparsamsten. Aus: immer normale Priorität.",
-    "en": "Windows 11 efficiency mode (green leaf in Task Manager). Automatic: on while the detail window is closed. Always on: even with the window open, the most efficient. Off: always normal priority."
+    "de": "Effizienzmodus von Windows 11 (grünes Blatt im Task-Manager). Automatisch: an, solange das Detailfenster zu ist und keine Lüfter gesteuert werden. Immer an: auch bei offenem Fenster, am sparsamsten. Aus: immer normale Priorität.",
+    "en": "Windows 11 efficiency mode (green leaf in Task Manager). Automatic: on while the detail window is closed and no fans are controlled. Always on: even with the window open, the most efficient. Off: always normal priority."
   },
   "page.display": {
     "de": "Anzeige",
@@ -81,11 +81,11 @@
   },
   "page.sensor.text": {
     "de": "Gibt es den gewählten Sensor nicht, wird automatisch gewählt. Andere Sensornamen gehen über die Einstellungsdatei (im Menü ⋯) – so, wie sie im Detailfenster heißen.",
-    "en": "If the chosen sensor doesn't exist, one is chosen automatically. Other sensor names go through the settings file (in the menu ⋯) – as the detail window names them."
+    "en": "If the chosen sensor does not exist, one is chosen automatically. Other sensor names go through the settings file (in the menu ⋯) – as the detail window names them."
   },
   "page.colors.text": {
     "de": "Farbe der Temperaturen – getrennt, weil CPUs unter Last deutlich heißer werden dürfen als Grafikkarten. Mainboard und Laufwerke im Detailfenster richten sich nach der CPU.",
-    "en": "Temperature colors – separate, because CPUs may get considerably hotter under load than graphics cards. Motherboard and drives in the detail window use the CPU values."
+    "en": "Temperature colours – separate, because CPUs may get considerably hotter under load than graphics cards. Motherboard and drives in the detail window use the CPU values."
   },
   "page.cpu_yellow": {
     "de": "CPU gelb ab",
@@ -104,12 +104,12 @@
     "en": "GPU red from"
   },
   "page.privacy": {
-    "de": "Privacy mode",
+    "de": "Privatsphäre-Modus",
     "en": "Privacy mode"
   },
   "page.privacy.text": {
     "de": "Versteckt Seriennummern, MAC-Adressen, die Prozessor-ID und den Computernamen im Detailfenster – auf dem Bildschirm und beim Kopieren stehen sie als ████████ da, z. B. für Screenshots oder Forenbeiträge. Lässt sich auch im Detailfenster (neben „● Live“) und im Rechtsklick-Menü der Symbole umschalten.",
-    "en": "Hides serial numbers, MAC addresses, the processor ID and the computer name in the detail window – on screen and when copying they appear as ████████, e.g. for screenshots or forum posts. Can also be switched in the detail window (next to \"● Live\") and in the right-click menu of the icons."
+    "en": "Hides serial numbers, MAC addresses, the processor ID and the computer name in the detail window – on screen and when copying they appear as ████████, e.g. for screenshots or forum posts. Can also be switched in the detail window (next to “● Live”) and in the right-click menu of the icons."
   },
   "page.privacy.switch": {
     "de": "Seriennummern, MAC-Adressen und Computernamen verstecken",
@@ -165,7 +165,7 @@
   },
   "page.power.calibrate": {
     "de": "Übrige Komponenten: etwa 30–60 W bei einem Desktop-PC. Wirkungsgrad: Netzteile mit 80 PLUS Bronze/Gold schaffen etwa 85–90 %. Mit einem Strommessgerät an der Steckdose: mit „Jetzt“ im Detailfenster vergleichen und „Übrige Komponenten“ anpassen, bis beide passen.",
-    "en": "Other components: about 30–60 W for a desktop PC. Efficiency: 80 PLUS Bronze/Gold power supplies reach about 85–90 %. With an energy meter at the socket: compare it with \"Now\" in the detail window and adjust \"Other components\" until both match."
+    "en": "Other components: about 30–60 W for a desktop PC. Efficiency: 80 PLUS Bronze/Gold power supplies reach about 85–90 %. With an energy meter at the socket: compare it with “Now” in the detail window and adjust “Other components” until both match."
   },
   "page.power.show": {
     "de": "Diagramm zeigen",
@@ -177,7 +177,7 @@
   },
   "page.power.delete_question": {
     "de": "Alle aufgezeichneten Verbrauchsdaten löschen? Auch die der Steckdose. Das lässt sich nicht rückgängig machen. Die Einstellungen bleiben.",
-    "en": "Delete all logged power consumption data? Those of the smart plug too. This can't be undone. The settings stay."
+    "en": "Delete all logged power consumption data? Those of the smart plug too. This cannot be undone. The settings stay."
   },
   "page.fans.text": {
     "de": "Kurven für die Lüfter der Grafikkarte und die Lüfteranschlüsse des Mainboards – eingestellt im Detailfenster, Tab „Lüfter“: je Lüfter Auto, eine Kurve oder eine feste Drehzahl. Ab der roten Temperaturgrenze läuft ein gesteuerter Lüfter immer mit 100 %; beim Beenden geht jeder Lüfter zurück an Grafikkarte oder BIOS.",
@@ -216,7 +216,7 @@
     "en": "What this program does to your PC"
   },
   "page.pc.text": {
-    "de": "•  Adminrechte: Das Programm selbst hat keine. Nur die Brücke läuft damit. Bei „Einrichten“ und „Deinstallieren“ fragt Windows dich danach.\n•  Außerhalb seines Ordners: der Treiber PawnIO, der Ordner {folder} und die Aufgabe {task} – alles erst mit „Einrichten“. Dazu ein Eintrag im Autostart, wenn „Mit Windows starten“ an ist.\n•  Hardware: Es liest nur. Verändert wird allein die Drehzahl der Lüfter, für die du im Detailfenster etwas einstellst oder die du dort prüfst oder kurz aufdrehst.\n•  Internet: „Einrichten“ lädt LibreHardwareMonitor von GitHub und PawnIO über winget, den Paketdienst von Windows. Nach einem Update sieht das Programm bei GitHub nur nach, wenn du es verlangst. Deine Werte bleiben auf dem PC.\n•  Heimnetz: Nur wenn „Steckdose auslesen“ an ist, sucht und fragt es die Steckdose.\n•  Eine Anmeldung oder ein Konto braucht es nicht.",
+    "de": "•  Admin-Rechte: Das Programm selbst hat keine. Nur die Brücke läuft damit. Bei „Einrichten“ und „Deinstallieren“ fragt Windows dich danach.\n•  Außerhalb seines Ordners: der Treiber PawnIO, der Ordner {folder} und die Aufgabe {task} – alles erst mit „Einrichten“. Dazu ein Eintrag im Autostart, wenn „Mit Windows starten“ an ist.\n•  Hardware: Es liest nur. Verändert wird allein die Drehzahl der Lüfter, für die du im Detailfenster etwas einstellst oder die du dort prüfst oder kurz aufdrehst.\n•  Internet: „Einrichten“ lädt LibreHardwareMonitor von GitHub und PawnIO über winget, den Paketdienst von Windows. Nach einem Update sieht das Programm bei GitHub nur nach, wenn du es verlangst. Deine Werte bleiben auf dem PC.\n•  Heimnetz: Nur wenn „Steckdose auslesen“ an ist, sucht und fragt es die Steckdose.\n•  Eine Anmeldung oder ein Konto braucht es nicht.",
     "en": "•  Admin rights: the program itself has none. Only the bridge runs with them. For “Set up” and “Uninstall” Windows asks you for them.\n•  Outside its folder: the driver PawnIO, the folder {folder} and the task {task} – all of it only with “Set up”. Plus an autostart entry if “Start with Windows” is on.\n•  Hardware: it only reads. The one thing it changes is the speed of fans you set, check or boost in the detail window.\n•  Internet: “Set up” downloads LibreHardwareMonitor from GitHub, and PawnIO through winget, the package service of Windows. The program looks for an update on GitHub only when you ask for it. Your values stay on the PC.\n•  Home network: only if “Read the plug” is on, it looks for the plug and asks it.\n•  It needs no sign-in and no account."
   },
   "page.reset": {
@@ -237,7 +237,7 @@
   },
   "toast.not_running": {
     "de": "Der Hardware Monitor läuft nicht – erst starten",
-    "en": "The Hardware Monitor isn't running – start it first"
+    "en": "The Hardware Monitor is not running – start it first"
   },
   "toast.deleted": {
     "de": "Verbrauchsdaten gelöscht ✓",
@@ -245,7 +245,7 @@
   },
   "toast.delete_failed": {
     "de": "Löschen fehlgeschlagen",
-    "en": "Couldn't delete the data"
+    "en": "The data could not be deleted"
   },
   "toast.reset": {
     "de": "Zurückgesetzt",
@@ -360,16 +360,16 @@
     "en": "{temperature} (too hot)"
   },
   "page.pump.stopped": {
-    "de": "Pumpe „{name}“ steht: 0 U/min!",
-    "en": "Pump “{name}” has stopped: 0 rpm!"
+    "de": "Pumpe „{name}“ steht: 0 RPM!",
+    "en": "Pump “{name}” has stopped: 0 RPM!"
   },
   "pump.stopped.title": {
     "de": "Hardware Monitor: Pumpe steht",
     "en": "Hardware Monitor: pump stopped"
   },
   "pump.stopped.text": {
-    "de": "Die Pumpe „{name}“ meldet 0 U/min – eben lief sie noch.\n\nOhne Pumpe wird die CPU schnell heiß. Prüfe die Wasserkühlung (Stecker, Stromanschluss der Pumpe) und behalte die CPU-Temperatur im Blick.",
-    "en": "The pump “{name}” reports 0 rpm – it was running a moment ago.\n\nWithout the pump the CPU gets hot quickly. Check the water cooling (plug, the pump's power) and keep an eye on the CPU temperature."
+    "de": "Die Pumpe „{name}“ meldet 0 RPM – eben lief sie noch.\n\nOhne Pumpe wird die CPU schnell heiß. Prüfe die Wasserkühlung (Stecker, Stromanschluss der Pumpe) und behalte die CPU-Temperatur im Blick.",
+    "en": "The pump “{name}” reports 0 RPM – it was running a moment ago.\n\nWithout the pump the CPU gets hot quickly. Check the water cooling (plug, the pump's power) and keep an eye on the CPU temperature."
   },
   "page.taskbar": {
     "de": "Taskleiste",
@@ -392,8 +392,8 @@
     "en": "Both"
   },
   "page.taskbar.hidden": {
-    "de": "Windows 11 versteckt neue Symbole erst im Überlauf (^). So holst du sie heraus: Einstellungen → Personalisierung → Taskleiste → „Andere Infobereichssymbole“ → bei „Hardware Monitor“ die Einträge einschalten (oder die Zahlen aus dem ^ in die Taskleiste ziehen). Nach dem Verschieben des Ordners musst du das noch einmal tun.",
-    "en": "Windows 11 first hides new icons in the overflow (^). To get them out: Settings → Personalisation → Taskbar → “Other system tray icons” → switch on the entries of “Hardware Monitor” (or drag the numbers out of the ^ into the taskbar). After moving the folder you have to do this again."
+    "de": "Windows 11 versteckt neue Symbole erst im Überlauf (^). So holst du sie heraus: Einstellungen → Personalisierung → Taskleiste → „Andere Taskleistensymbole“ → bei „Hardware Monitor“ die Einträge einschalten (oder die Zahlen aus dem ^ in die Taskleiste ziehen). Nach dem Verschieben des Ordners musst du das noch einmal tun.",
+    "en": "Windows 11 first hides new icons in the overflow (^). To get them out: Settings → Personalization → Taskbar → “Other system tray icons” → switch on the entries of “Hardware Monitor” (or drag the numbers out of the ^ into the taskbar). After moving the folder you have to do this again."
   },
   "page.taskbar.open": {
     "de": "Taskleisten-Einstellungen öffnen",
@@ -488,15 +488,15 @@
     "en": "since {since}"
   },
   "page.power.nothing_yet": {
-    "de": "Mitschreiben ist an – noch nichts gezählt",
+    "de": "Aufzeichnung ist an – noch nichts gezählt",
     "en": "Logging is on – nothing counted yet"
   },
   "page.power.off": {
-    "de": "Mitschreiben ist aus",
+    "de": "Aufzeichnung ist aus",
     "en": "Logging is off"
   },
   "tray.privacy_on": {
-    "de": "Privacy mode: an",
+    "de": "Privatsphäre-Modus: an",
     "en": "Privacy mode: on"
   },
   "tray.set_up": {
@@ -504,7 +504,7 @@
     "en": "Set up … (once, with admin rights)"
   },
   "tray.privacy_off": {
-    "de": "Privacy mode: aus",
+    "de": "Privatsphäre-Modus: aus",
     "en": "Privacy mode: off"
   },
   "message.bridge_not_set_up": {
@@ -552,15 +552,15 @@
     "en": "Opens the settings of the Hardware Monitor."
   },
   "window.privacy": {
-    "de": "Privacy mode",
+    "de": "Privatsphäre-Modus",
     "en": "Privacy mode"
   },
   "window.privacy.on_help": {
-    "de": "Privacy mode ist an: Seriennummern, MAC-Adressen, die Prozessor-ID und der Computername sind verborgen (████████) – auf dem Bildschirm, beim Kopieren und im Fenstertitel. Klicken, um sie wieder zu zeigen.",
+    "de": "Privatsphäre-Modus ist an: Seriennummern, MAC-Adressen, die Prozessor-ID und der Computername sind verborgen (████████) – auf dem Bildschirm, beim Kopieren und im Fenstertitel. Klicken, um sie wieder zu zeigen.",
     "en": "Privacy mode is on: serial numbers, MAC addresses, the processor ID and the computer name are hidden (████████) – on screen, when copying and in the window title. Click to show them again."
   },
   "window.privacy.off_help": {
-    "de": "Privacy mode ist aus. Klicken, um Seriennummern, MAC-Adressen, die Prozessor-ID und den Computernamen zu verbergen – auf dem Bildschirm und beim Kopieren, z. B. für Screenshots oder Forenbeiträge.",
+    "de": "Privatsphäre-Modus ist aus. Klicken, um Seriennummern, MAC-Adressen, die Prozessor-ID und den Computernamen zu verbergen – auf dem Bildschirm und beim Kopieren, z. B. für Screenshots oder Forenbeiträge.",
     "en": "Privacy mode is off. Click to hide serial numbers, MAC addresses, the processor ID and the computer name – on screen and when copying, e.g. for screenshots or forum posts."
   },
   "window.live": {
@@ -585,7 +585,7 @@
   },
   "window.click_name": {
     "de": "Klick auf den Namen kopiert „{name}“.",
-    "en": "Click the name to copy \"{name}\"."
+    "en": "Click the name to copy “{name}”."
   },
   "window.the_bar": {
     "de": "Der Balken: {text}",
@@ -593,11 +593,11 @@
   },
   "window.stopped_explained": {
     "de": "„steht“: Der Anschluss wird angesteuert, aber nichts dreht sich – meist ist dort kein Lüfter angeschlossen, oder er stoppt gerade im Leerlauf.",
-    "en": "\"stopped\": the header is being driven, but nothing is spinning – usually no fan is connected there, or it is stopped while idle."
+    "en": "“stopped”: the header is being driven, but nothing is spinning – usually no fan is connected there, or it is stopped while idle."
   },
   "window.copied": {
     "de": "„{text}“ kopiert",
-    "en": "Copied \"{text}\""
+    "en": "Copied “{text}”"
   },
   "window.one_row_copied": {
     "de": "1 Zeile kopiert",
@@ -614,10 +614,6 @@
   "value.stopped": {
     "de": "steht",
     "en": "stopped"
-  },
-  "tab.temperatures": {
-    "de": "Temperaturen",
-    "en": "Temperatures"
   },
   "tab.cpu": {
     "de": "CPU",
@@ -654,10 +650,6 @@
   "tab.fans": {
     "de": "Lüfter",
     "en": "Fans"
-  },
-  "tab.health": {
-    "de": "Laufwerkszustand",
-    "en": "Drive health"
   },
   "tab.hardware_data": {
     "de": "Hardwaredaten",
@@ -728,11 +720,11 @@
     "en": "Logging is off, so the chart stays empty. In the settings, under “Power”, switch on “Log power consumption” – from then on the consumption is added up while the Hardware Monitor runs."
   },
   "power.note.empty": {
-    "de": "Das Mitschreiben ist an – die ersten Werte erscheinen in wenigen Sekunden im Diagramm.",
+    "de": "Die Aufzeichnung ist an – die ersten Werte erscheinen in wenigen Sekunden im Diagramm.",
     "en": "Logging is on – the first values appear in the chart within a few seconds."
   },
   "power.note.on": {
-    "de": "Mitgeschrieben seit {since}, solange der Hardware Monitor läuft: CPU und Grafikkarte gemessen, der übrige PC geschätzt (die Einstellungen erklären, wie).",
+    "de": "Aufgezeichnet seit {since}, solange der Hardware Monitor läuft: CPU und Grafikkarte gemessen, der übrige PC geschätzt (die Einstellungen erklären, wie).",
     "en": "Logged since {since} while the Hardware Monitor runs: CPU and graphics card measured, the rest of the PC estimated (the settings explain how)."
   },
   "power.note.minutes": {
@@ -764,23 +756,23 @@
     "en": "Running on battery: this is what the whole laptop draws right now, measured by the battery."
   },
   "power.help.today": {
-    "de": "Heute mitgeschriebene Energie und was sie zum Preis aus den Einstellungen kostet.",
+    "de": "Heute aufgezeichnete Energie und was sie zum Preis aus den Einstellungen kostet.",
     "en": "Energy logged today and what it costs at the price from the settings."
   },
   "power.help.month": {
-    "de": "Diesen Monat mitgeschriebene Energie und was sie zum Preis aus den Einstellungen kostet.",
+    "de": "Diesen Monat aufgezeichnete Energie und was sie zum Preis aus den Einstellungen kostet.",
     "en": "Energy logged this month and what it costs at the price from the settings."
   },
   "power.help.uptime": {
     "de": "Wie lange Windows schon läuft – dasselbe wie „Betriebszeit“ im Task-Manager. Mit dem Schnellstart setzt ein normales Herunterfahren das nicht zurück, nur ein Neustart.",
-    "en": "How long Windows has been running – the same as \"Up time\" in Task Manager. With Fast Startup a normal shutdown doesn't reset it, only a restart does."
+    "en": "How long Windows has been running – the same as “Up time” in Task Manager. With Fast Startup a normal shutdown does not reset it, only a restart does."
   },
   "power.bar": {
     "de": "{period}: {energy} · {cost} – {parts} · gemessen {measured}",
     "en": "{period}: {energy} · {cost} – {parts} · measured {measured}"
   },
   "power.bar.empty": {
-    "de": "{period}: nichts mitgeschrieben (PC aus, Hardware Monitor lief nicht oder Mitschreiben aus)",
+    "de": "{period}: nichts aufgezeichnet (PC aus, Hardware Monitor lief nicht oder Aufzeichnung aus)",
     "en": "{period}: nothing logged (PC off, Hardware Monitor not running or logging off)"
   },
   "power.bar.standby": {
@@ -828,7 +820,7 @@
     "en": "At this pace: the average per day since the first day with values this month, times the month's days – rough, but early in the month already a feel for the bill."
   },
   "power.note.both": {
-    "de": "Mitgeschrieben seit {since}: CPU + Grafikkarte von ihren Sensoren, alles andere von der Steckdose (aus ihrem Zähler – lief der Hardware Monitor nicht, ist ihre Energie gleichmäßig auf jene Stunden verteilt). Wo sie nicht maß: der übrige PC geschätzt.",
+    "de": "Aufgezeichnet seit {since}: CPU + Grafikkarte von ihren Sensoren, alles andere von der Steckdose (aus ihrem Zähler – lief der Hardware Monitor nicht, ist ihre Energie gleichmäßig auf jene Stunden verteilt). Wo sie nicht maß: der übrige PC geschätzt.",
     "en": "Logged since {since}: CPU + graphics card from their sensors, everything else from the plug (from its counter – while the Hardware Monitor did not run, its energy is spread evenly over those hours). Where it did not measure: the rest of the PC estimated."
   },
   "power.legend.cpu_gpu": {
@@ -921,7 +913,7 @@
   },
   "power.help.plug_none": {
     "de": "Die Steckdose antwortet gerade nicht – ist sie an und im Heimnetz? Mehr steht in den Einstellungen unter „Strom“.",
-    "en": "The plug doesn't answer right now – is it on and in the home network? The settings say more, under “Power”."
+    "en": "The plug does not answer right now – is it on and in the home network? The settings say more, under “Power”."
   },
   "power.note.plug_empty": {
     "de": "Die Steckdose ist an – die ersten Werte erscheinen innerhalb einer Minute im Diagramm.",
@@ -929,11 +921,7 @@
   },
   "fans.note.none": {
     "de": "LibreHardwareMonitor kann auf diesem PC keinen Lüfter steuern – die Grafikkarte oder der Chip auf dem Mainboard lässt es nicht zu, oder die Brücke läuft ohne Admin-Rechte.",
-    "en": "LibreHardwareMonitor can't control any fan on this PC – the graphics card or the chip on the motherboard doesn't allow it, or the Hardware Monitor runs without admin rights."
-  },
-  "fans.note.crashed": {
-    "de": "⚠ Der Hardware Monitor endete beim letzten Mal, während er Lüfter steuerte (Absturz oder im Task-Manager beendet). Sie behielten bis jetzt ihre letzte Drehzahl – ein Neustart von Windows setzt sie sicher zurück.",
-    "en": "⚠ The Hardware Monitor ended last time while it controlled fans (crash, or ended in Task Manager). Until now they kept their last speed – a restart of Windows resets them for sure."
+    "en": "LibreHardwareMonitor cannot control any fan on this PC – the graphics card or the chip on the motherboard does not allow it, or the bridge runs without admin rights."
   },
   "fans.list.help": {
     "de": "Klicke einen Lüfter an, um ihn unten einzustellen – Strg+Klick wählt mehrere, Umschalt+Klick einen Bereich; dann gilt jede Änderung für alle. Ab der roten Temperaturgrenze läuft ein gesteuerter Lüfter mit 100 %; beim Beenden geht jeder Lüfter zurück an die Automatik.",
@@ -985,7 +973,7 @@
   },
   "fans.source.help": {
     "de": "Welcher Temperatur der Lüfter folgt: GPU, CPU oder der höheren von beiden (gut für Gehäuselüfter). Es ist der Sensor der Taskleiste; seine rote Grenze schaltet auf 100 %.",
-    "en": "Which temperature the fan follows: GPU, CPU or the higher of the two (good for case fans). It's the sensor of the taskbar icons; its red limit switches to 100 %."
+    "en": "Which temperature the fan follows: GPU, CPU or the higher of the two (good for case fans). It is the sensor of the taskbar icons; its red limit switches to 100 %."
   },
   "fans.reset_curve": {
     "de": "Standardkurve",
@@ -1013,7 +1001,7 @@
   },
   "fans.state.error": {
     "de": "lässt sich nicht steuern – zurückgegeben",
-    "en": "can't be controlled – handed back"
+    "en": "cannot be controlled – handed back"
   },
   "fans.state.too_hot": {
     "de": "PC viel zu heiß – zurückgegeben, bis er abgekühlt ist",
@@ -1029,11 +1017,11 @@
   },
   "fans.minimum": {
     "de": "Dieser Lüfter läuft nicht langsamer als {pct} %, solange er gesteuert wird (als Linie im Diagramm).",
-    "en": "This fan doesn't run slower than {pct} % while it's controlled (shown as a line in the chart)."
+    "en": "This fan does not run slower than {pct} % while it is controlled (shown as a line in the chart)."
   },
   "fans.minimum.gpu": {
     "de": "Die Grafikkarte erlaubt gesteuert nicht weniger als {pct} % (Linie im Diagramm). In Auto kann sie ihre Lüfter im Leerlauf ganz anhalten (0 RPM) – im Leerlauf meist leiser als jede Kurve.",
-    "en": "The graphics card doesn't allow less than {pct} % while it's controlled (line in the chart). In Auto it can stop its fans completely when idle (0 RPM) – at idle that's usually quieter than any curve."
+    "en": "The graphics card does not allow less than {pct} % while it is controlled (line in the chart). In Auto it can stop its fans completely when idle (0 RPM) – at idle that is usually quieter than any curve."
   },
   "fans.group.gpu": {
     "de": "Grafikkarte",
@@ -1053,7 +1041,7 @@
   },
   "fans.group.board.note": {
     "de": "Die Lüfteranschlüsse des Mainboards. Gib ihnen unten einen Namen (LibreHardwareMonitor kennt nur „Fan #1 …“) und markiere den des CPU-Kühlers als CPU-Lüfter. Auto = das BIOS regelt.",
-    "en": "The motherboard's fan headers. Give them a name below (LibreHardwareMonitor only knows \"Fan #1 …\") and mark the CPU cooler's one as CPU fan. Auto = the BIOS controls them."
+    "en": "The motherboard's fan headers. Give them a name below (LibreHardwareMonitor only knows “Fan #1 …”) and mark the CPU cooler's one as CPU fan. Auto = the BIOS controls them."
   },
   "fans.group.cpu.note": {
     "de": "Die Anschlüsse, die unter Mainboard als CPU-Lüfter markiert sind – jeder mit seiner eigenen Einstellung.",
@@ -1077,7 +1065,7 @@
   },
   "fans.cpu.steps": {
     "de": "1. Unter Mainboard den Anschluss suchen, dessen Drehzahl unter Last mitsteigt – oder ihn mit „Kurz aufdrehen“ heraushören.\n2. Ihm einen Namen geben (z. B. „CPU-Kühler“) und „CPU-Lüfter“ anhaken.\n3. Ab dann steht er hier.",
-    "en": "1. Under Motherboard, find the header whose speed rises under load – or hear it with \"Boost\".\n2. Give it a name (e.g. \"CPU cooler\") and tick \"CPU fan\".\n3. From then on it is listed here."
+    "en": "1. Under Motherboard, find the header whose speed rises under load – or hear it with “Boost”.\n2. Give it a name (e.g. “CPU cooler”) and tick “CPU fan”.\n3. From then on it is listed here."
   },
   "fans.cpu.to_board": {
     "de": "Zum Mainboard",
@@ -1141,7 +1129,7 @@
   },
   "fans.name.help": {
     "de": "Ein Name für diesen Anschluss – er steht dann auch im Tab „Alles“. Leer = wieder „{name}“.",
-    "en": "A name for this header – it is shown in the tab All too. Empty = \"{name}\" again."
+    "en": "A name for this header – it is shown in the tab All too. Empty = “{name}” again."
   },
   "fans.cpu_fan": {
     "de": "CPU-Lüfter",
@@ -1176,8 +1164,8 @@
     "en": "Pump: never below {pct} %, whatever the curve or the fixed value say."
   },
   "fans.pump.stopped.help": {
-    "de": "Diese Pumpe meldet 0 U/min, eben lief sie noch – prüfe die Wasserkühlung (Stecker, Stromanschluss der Pumpe).",
-    "en": "This pump reports 0 rpm and was running a moment ago – check the water cooling (plug, the pump's power)."
+    "de": "Diese Pumpe meldet 0 RPM, eben lief sie noch – prüfe die Wasserkühlung (Stecker, Stromanschluss der Pumpe).",
+    "en": "This pump reports 0 RPM and was running a moment ago – check the water cooling (plug, the pump's power)."
   },
   "fans.check": {
     "de": "Prüfen",
@@ -1209,7 +1197,7 @@
   },
   "fans.check.speeds": {
     "de": "100 %: {high} RPM · 40 %: {low} RPM",
-    "en": "100 %: {high} rpm · 40 %: {low} rpm"
+    "en": "100 %: {high} RPM · 40 %: {low} RPM"
   },
   "fans.check.follows": {
     "de": "folgt der Regelung",
@@ -1356,7 +1344,7 @@
     "en": "Copy"
   },
   "health.copy.help": {
-    "de": "Kopiert die Daten und die SMART-Tabelle dieses Laufwerks als Text (im Privacy mode ohne Seriennummer).",
+    "de": "Kopiert die Daten und die SMART-Tabelle dieses Laufwerks als Text (im Privatsphäre-Modus ohne Seriennummer).",
     "en": "Copies the data and the SMART table of this drive as text (in privacy mode without the serial number)."
   },
   "health.copied": {
@@ -1377,35 +1365,15 @@
   },
   "health.none": {
     "de": "Keine Laufwerke gefunden – den Zustand zu lesen braucht Admin-Rechte (die Brücke hat sie normalerweise).",
-    "en": "No drives found – reading the health needs admin rights (the Hardware Monitor normally has them)."
+    "en": "No drives found – reading the health needs admin rights (the bridge normally has them)."
   },
   "section.fans": {
     "de": "Lüfter",
     "en": "Fans"
   },
-  "value.load": {
-    "de": "Auslastung",
-    "en": "Load"
-  },
-  "value.gpu_core_load": {
-    "de": "GPU Core Auslastung",
-    "en": "GPU Core Load"
-  },
-  "value.gpu_core_clock": {
-    "de": "GPU Core Takt",
-    "en": "GPU Core Clock"
-  },
-  "value.gpu_memory_clock": {
-    "de": "GPU Memory Takt",
-    "en": "GPU Memory Clock"
-  },
   "title.memory": {
     "de": "Arbeitsspeicher",
     "en": "Memory"
-  },
-  "title.with_page_file": {
-    "de": "Inklusive Auslagerungsdatei",
-    "en": "Including page file"
   },
   "type.Temperature": {
     "de": "Temperatur",
@@ -2005,19 +1973,19 @@
   },
   "hw.copy.overview": {
     "de": "Kopiert die Modellnamen zu „{category}“ als Text.",
-    "en": "Copies the model names for \"{category}\" as text."
+    "en": "Copies the model names for “{category}” as text."
   },
   "hw.copy.details": {
     "de": "Kopiert alle Daten zu „{category}“ als Text.",
-    "en": "Copies all data for \"{category}\" as text."
+    "en": "Copies all data for “{category}” as text."
   },
   "hw.copied.overview": {
     "de": "Modellnamen zu „{category}“ kopiert",
-    "en": "Copied model names for \"{category}\""
+    "en": "Copied model names for “{category}”"
   },
   "hw.copied.details": {
     "de": "Alle Daten zu „{category}“ kopiert",
-    "en": "Copied all data for \"{category}\""
+    "en": "Copied all data for “{category}”"
   },
   "hw.all_models_copied": {
     "de": "Alle Modellnamen kopiert",
@@ -2241,7 +2209,7 @@
   },
   "hw.explain.serial_number": {
     "de": "Seriennummer laut Gerät; fehlt, wenn der Hersteller keine hinterlegt hat.",
-    "en": "Serial number reported by the device; missing if the manufacturer didn't store one."
+    "en": "Serial number reported by the device; missing if the manufacturer did not store one."
   },
   "hw.explain.part_number": {
     "de": "Bestellnummer des Herstellers – damit findet man genau diesen Riegel wieder.",

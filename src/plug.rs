@@ -28,6 +28,8 @@ pub struct Values {
     /// The plug's own counter since it was set up.
     pub kwh: f64,
     pub celsius: f64,
+    /// Whose values these are ("" = the plug did not say) – filled in by the monitor.
+    pub serial: String,
 }
 
 /// What the plug says about itself.
@@ -101,6 +103,7 @@ impl Plug {
             amps: r[3] as f64 / 100.0,
             kwh: ((r[4] as u32) << 16 | r[5] as u32) as f64 / 1000.0,
             celsius: r[8] as i16 as f64 / 10.0,
+            serial: String::new(),
         })
     }
 
@@ -139,8 +142,8 @@ fn text(regs: &[u16]) -> String {
 }
 
 /// Looks for an Anker plug on the home network: one mDNS question, the answers of up to `wait`. The address and
-/// what it announces (`pn`, `sn`) of the first plug that answers.
-pub fn discover(wait: Duration) -> Option<(Ipv4Addr, Info)> {
+/// what it announces (`pn`, `sn`) of the first plug that answers – with `only`, of the one with this serial number.
+pub fn discover(wait: Duration, only: &str) -> Option<(Ipv4Addr, Info)> {
     let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).ok()?;
     socket.set_read_timeout(Some(Duration::from_millis(300))).ok()?;
     let mut q = vec![0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0];
@@ -164,7 +167,9 @@ pub fn discover(wait: Duration) -> Option<(Ipv4Addr, Info)> {
             let value = data.get(at + key.len()..at + len)?;
             Some(String::from_utf8_lossy(value).to_string())
         };
-        if let (Some(model), Some(serial)) = (field("pn="), field("sn=")) {
+        if let (Some(model), Some(serial)) = (field("pn="), field("sn="))
+            && (only.is_empty() || serial == only)
+        {
             return Some((*from.ip(), Info { model, serial }));
         }
     }
@@ -183,7 +188,7 @@ mod tests {
         assert!(parse(&[0x84, 2], 2).is_err(), "an exception");
         assert!(parse(&[4, 2, 0, 1], 2).is_err(), "too short");
         assert_eq!(text(&[0x4131, 0x3758, 0x3800, 0, 0]), "A17X8");
-        let info = Info { model: "A17X8".into(), serial: "AYTQNA0G23301098".into() };
+        let info = Info { model: "A17X8".into(), serial: "000QNA0000000000".into() };
         assert_eq!(info.name(), "Anker SOLIX Smart Plug Gen 2");
     }
 }

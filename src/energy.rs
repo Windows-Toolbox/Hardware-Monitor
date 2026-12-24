@@ -63,6 +63,18 @@ pub fn local_minute(t: SystemTime) -> (u16, u16, u16, u16, u16) {
     }
 }
 
+/// "2026-12-24T18", in the log per minute "2026-12-24T18:05" – anything else in a file is damage, and the days are cut out
+/// of the keys by position.
+fn is_key(key: &str) -> bool {
+    matches!(key.len(), 13 | 16)
+        && key.bytes().enumerate().all(|(i, b)| match i {
+            4 | 7 => b == b'-',
+            10 => b == b'T',
+            13 => b == b':',
+            _ => b.is_ascii_digit(),
+        })
+}
+
 /// The hours of a log file – none if it is of another version.
 fn read_hours(v: &Value) -> Hours {
     let mut hours = Hours::new();
@@ -70,7 +82,7 @@ fn read_hours(v: &Value) -> Hours {
         return hours;
     }
     if let Some(map) = v["hours"].as_object() {
-        for (k, e) in map {
+        for (k, e) in map.iter().filter(|(k, _)| is_key(k)) {
             if let (Some(wh), Some(s)) = (e.get(0).and_then(Value::as_f64), e.get(1).and_then(Value::as_f64)) {
                 hours.insert(k.clone(), [wh, s, e.get(2).and_then(Value::as_f64).unwrap_or(0.0)]);
             }
@@ -288,29 +300,40 @@ pub struct PlugLog {
     pub hours: Hours,
     /// The last reading: (unix seconds, counter in kWh).
     last: Option<(f64, f64)>,
+    /// The plug of that reading – every plug counts from its own beginning.
+    serial: String,
     saved: Instant,
     dirty: bool,
 }
+
+/// More than any plug lets through (16 A at 230 V).
+const PLUG_MAX_WATTS: f64 = 3700.0;
 
 impl PlugLog {
     pub fn load(file: PathBuf) -> PlugLog {
         let (file, v, old) = LogFile::read(file);
         let last = if old { None } else { v["last"].as_array().and_then(|a| Some((a.first()?.as_f64()?, a.get(1)?.as_f64()?))) };
-        PlugLog { file, hours: read_hours(&v), last, saved: Instant::now(), dirty: old }
+        PlugLog { file, hours: read_hours(&v), last, serial: v["serial"].as_str().unwrap_or_default().to_string(), saved: Instant::now(), dirty: old }
     }
 
-    /// A reading of the counter at `at`. The energy since the last one goes into the hours it was used in; only
+    /// A reading of the counter of the plug `serial` ("" = not known) at `at`. The energy since the last one goes into the hours it was used in; only
     /// time with readings at most MAX_GAP apart counts as "measured".
-    pub fn add(&mut self, kwh: f64, at: SystemTime) {
+    pub fn add(&mut self, serial: &str, kwh: f64, at: SystemTime) {
         let now = at.duration_since(UNIX_EPOCH).unwrap_or_default().as_secs_f64();
         let last = self.last.replace((now, kwh));
+        let other = !serial.is_empty() && !self.serial.is_empty() && serial != self.serial;
+        if !serial.is_empty() {
+            self.serial = serial.to_string();
+        }
         let Some((then, before)) = last else {
             self.dirty = true;
             return;
         };
         let wh = (kwh - before) * 1000.0;
-        // A counter that went back (the plug was reset) or a clock that did: start again from here.
-        if wh < 0.0 || now <= then {
+        // Another plug's counter, one that went back (the plug was reset) or jumped further than any plug can, or a
+        // clock that went back: start again from here. 20 Wh to spare: the counter moves in steps.
+        let possible = PLUG_MAX_WATTS * (now - then) / 3600.0 + 20.0;
+        if other || wh < 0.0 || now <= then || wh > possible {
             self.dirty = true;
             return;
         }
@@ -340,7 +363,7 @@ impl PlugLog {
         }
         self.saved = Instant::now();
         let last = self.last.map(|(t, k)| json!([t, k])).unwrap_or(Value::Null);
-        self.dirty = !self.file.write(&json!({"version": VERSION, "hours": self.hours, "last": last}));
+        self.dirty = !self.file.write(&json!({"version": VERSION, "hours": self.hours, "last": last, "serial": self.serial}));
     }
 
     pub fn delete_all(&mut self) -> bool {
@@ -641,6 +664,11 @@ pub fn nice_step(value: f64) -> f64 {
     10.0 * power
 }
 
+/// The decimals an axis with this step needs, so that every line says what it stands for: 2.5 → 1, 0.25 → 2, 20 → 0.
+pub fn step_decimals(step: f64) -> usize {
+    (0..3).find(|&d| (step * 10f64.powi(d) - (step * 10f64.powi(d)).round()).abs() < 1e-6).unwrap_or(3) as usize
+}
+
 const DAYS_EN: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const DAYS_DE: [&str; 7] = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"];
 const MONTHS_EN: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -689,6 +717,46 @@ pub fn clock(t: SystemTime) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Another plug, or a jump no plug can do, is no consumption – also over a restart.
+    #[test]
+    fn the_counter_of_another_plug_is_no_consumption() {
+        let dir = std::env::temp_dir().join(format!("hm_plugs_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("plug.json");
+        let _ = std::fs::remove_file(&file);
+        let base = UNIX_EPOCH + Duration::from_secs(1_790_000_000);
+        let at = |s: u64| base + Duration::from_secs(s);
+        let used = |log: &PlugLog| log.hours.values().map(|h| h[0]).sum::<f64>();
+        let mut log = PlugLog::load(file.clone());
+        log.add("A", 10.0, at(0));
+        log.add("A", 10.01, at(60));
+        assert!((used(&log) - 10.0).abs() < 1e-6);
+        log.add("B", 250.0, at(70));
+        log.add("B", 250.01, at(130));
+        assert!((used(&log) - 20.0).abs() < 1e-6, "the way from A to B does not count: {}", used(&log));
+        log.save();
+        let mut log = PlugLog::load(file.clone());
+        log.add("A", 260.0, at(24 * 3600 * 30));
+        assert!((used(&log) - 20.0).abs() < 1e-6, "nor after a restart");
+        log.add("", 460.0, at(24 * 3600 * 30 + 10));
+        assert!((used(&log) - 20.0).abs() < 1e-6, "200 kWh in ten seconds");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A damaged key in the file must not stop the monitor.
+    #[test]
+    fn only_hours_and_minutes_are_keys() {
+        for good in ["2026-12-24T18", "2026-12-24T18:05"] {
+            assert!(is_key(good), "{good}");
+        }
+        for bad in ["", "2026-12-2äT10", "2026-12-24", "2026-12-24T1", "2026-12-24 18", "2026-12-24T18:5"] {
+            assert!(!is_key(bad), "{bad}");
+        }
+        let hours = read_hours(&json!({"version": VERSION, "hours": {"2026-12-2äT10": [1, 2, 3], "2026-12-24T18": [5, 6, 7]}}));
+        assert_eq!(hours.keys().collect::<Vec<_>>(), ["2026-12-24T18"]);
+    }
+
 
     fn temp(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("hm-energy-{}-{name}", std::process::id()));
@@ -808,17 +876,17 @@ mod tests {
         let mut log = PlugLog::load(file.clone());
         // A full hour boundary, then 3 h of absence: 0.3 kWh counted meanwhile.
         let base = UNIX_EPOCH + Duration::from_secs(1_790_000_000 / 3600 * 3600 + 1800);
-        log.add(63.000, base);
-        log.add(63.001, base + Duration::from_secs(10));
+        log.add("", 63.000, base);
+        log.add("", 63.001, base + Duration::from_secs(10));
         assert!((log.hours.values().map(|h| h[0]).sum::<f64>() - 1.0).abs() < 1e-6);
         assert_eq!(log.hours.values().map(|h| h[1]).sum::<f64>(), 10.0, "10 s measured");
-        log.add(63.301, base + Duration::from_secs(10 + 3 * 3600));
+        log.add("", 63.301, base + Duration::from_secs(10 + 3 * 3600));
         let total: f64 = log.hours.values().map(|h| h[0]).sum();
         assert!((total - 301.0).abs() < 1e-6, "every Wh of the counter, {total}");
         assert_eq!(log.hours.len(), 4, "the half hour, two full hours, the rest");
         assert_eq!(log.hours.values().map(|h| h[1]).sum::<f64>(), 10.0, "the absence does not count as measured");
         // A reset plug: no negative energy.
-        log.add(0.5, base + Duration::from_secs(20 + 3 * 3600));
+        log.add("", 0.5, base + Duration::from_secs(20 + 3 * 3600));
         assert!((log.hours.values().map(|h| h[0]).sum::<f64>() - 301.0).abs() < 1e-6);
         log.save();
         let again = PlugLog::load(file);
@@ -945,6 +1013,15 @@ mod tests {
         kit::texts!();
         kit::i18n::set_language("en");
         assert_eq!((fmt_duration(3725.0), fmt_duration(200_000.0), fmt_duration(59.0)), ("1 h 2 min".into(), "2 d 7 h".into(), "0 min".into()));
+        // Every step an axis can get is written out in full, not rounded.
+        for max in [0.05, 0.3, 0.7, 0.9, 2.0, 7.2, 7.4, 9.0, 23.0, 70.0, 74.0, 700.0] {
+            let step = nice_step(max);
+            for i in 1..=4 {
+                let shown: f64 = format!("{:.*}", step_decimals(step), step * i as f64).parse().unwrap();
+                assert!((shown - step * i as f64).abs() < 1e-9, "{step} × {i} → {shown}");
+            }
+        }
+        assert_eq!([2.5, 25.0, 0.2, 0.25, 5.0].map(step_decimals), [1, 0, 1, 2, 0]);
         assert_eq!((nice_step(9.0), nice_step(0.5), nice_step(70.0), nice_step(0.0)), (5.0, 0.2, 25.0, 1.0));
         assert_eq!(period((2026, 11, 6, 23, 0), "day"), "Fri 6 Nov, 23:00–00:00");
         assert_eq!(period((2026, 11, 6, 18, 7), "hour"), "Fri 6 Nov, 18:07");

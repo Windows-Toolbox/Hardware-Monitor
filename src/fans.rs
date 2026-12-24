@@ -197,6 +197,8 @@ pub struct Controller {
     pub results: HashMap<String, CheckResult>,
     /// The bridge has handed every fan back because of the heat: not asked again before this.
     refused: Option<Instant>,
+    /// Fans that could not be set: when, and with which settings. Left alone for TRY_AGAIN – unless those change.
+    failed: HashMap<String, (Instant, Config)>,
 }
 
 impl Controller {
@@ -376,6 +378,11 @@ impl Controller {
                     release(fans, &item, state);
                 }
                 state.note = None;
+                self.failed.remove(&item.id);
+                continue;
+            }
+            if self.failed.get(&item.id).is_some_and(|(at, with)| *with == c && now.duration_since(*at) < TRY_AGAIN) {
+                state.note = Some("error".into());
                 continue;
             }
             let (temp, is_hot) = source_temp(&c.source, temps, hot);
@@ -412,12 +419,19 @@ impl Controller {
                         if !state.software {
                             kit::app::log(&format!("fan control: {} taken over ({target} % at {temp:.0} °C)", item.name));
                         }
+                        self.failed.remove(&item.id);
                         *state = State { software: true, pct: Some(target), temp: Some(reference), time: Some(now), note: state.note.clone(), config: Some(c.clone()) };
                     }
                     Err(e) if e.starts_with(TOO_HOT) => return self.handed_back(&e, now),
                     Err(e) => {
-                        kit::app::log(&format!("fan {} could not be set to {target} %: {e}", item.name));
-                        release(fans, &item, state);
+                        // Said once: a fan that never can would fill the log.
+                        if self.failed.insert(item.id.clone(), (now, c.clone())).is_none_or(|(_, with)| with != c) {
+                            kit::app::log(&format!("fan {} could not be set to {target} %: {e}", item.name));
+                            release(fans, &item, state);
+                        } else {
+                            let _ = fans.release(&item.control_ids);
+                            *state = State::default();
+                        }
                         state.note = Some("error".into());
                     }
                 }
@@ -752,5 +766,15 @@ mod tests {
         c.apply(&mut broken, &cfg, (None, Some(50.0)), (90.0, 83.0), t0);
         assert_eq!(c.state["/gpu-nvidia/0"].note.as_deref(), Some("error"));
         assert_eq!(broken.released.len(), 1, "an error hands the fan back");
+        c.apply(&mut broken, &cfg, (None, Some(50.0)), (90.0, 83.0), t0 + INTERVAL);
+        assert_eq!((broken.released.len(), c.state["/gpu-nvidia/0"].note.as_deref()), (1, Some("error")), "left alone for a while");
+        c.apply(&mut broken, &cfg, (None, Some(50.0)), (90.0, 83.0), t0 + TRY_AGAIN);
+        assert_eq!(broken.released.len(), 2, "then tried again");
+        let other = config(json!({"mode": "fixed", "fixed": 60}));
+        c.apply(&mut broken, &other, (None, Some(50.0)), (90.0, 83.0), t0 + TRY_AGAIN + INTERVAL);
+        assert_eq!(broken.released.len(), 3, "changed settings are tried at once");
+        broken.fail = false;
+        c.apply(&mut broken, &other, (None, Some(50.0)), (90.0, 83.0), t0 + TRY_AGAIN * 2 + INTERVAL);
+        assert_eq!((c.state["/gpu-nvidia/0"].software, c.state["/gpu-nvidia/0"].note.as_deref()), (true, None), "and it works again");
     }
 }

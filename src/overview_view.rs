@@ -12,13 +12,20 @@ use crate::drive_view;
 use crate::energy::{fmt_kwh, num};
 use crate::link::{self, State, ToMonitor};
 use crate::sensors::{self, Hardware, Sensor};
-use crate::window::{ViewOut, extremes_bar, fmt_value};
+use crate::window::{ViewOut, extremes_bar, fmt_value, says};
 
 const TILE_HEIGHT: f32 = 94.0;
 const GAP: f32 = 8.0;
 /// Named temperatures of a motherboard, the most telling first; without one the warmest sensor is shown.
 const BOARD_TEMPS: [&str; 7] = ["VRM", "VRM MOS", "MOS", "System", "Motherboard", "Chipset", "PCH"];
 const GPU_POWER: [&str; 4] = ["GPU Board Power", "GPU Package", "GPU PPT", "GPU Power"];
+
+fn min_max(tile: &Tile) -> String {
+    match (tile.sensor.min, tile.sensor.max) {
+        (Some(lo), Some(hi)) => t!("chart.min_max", min = fmt_value(&tile.sensor.kind, lo), max = fmt_value(&tile.sensor.kind, hi)),
+        _ => String::new(),
+    }
+}
 
 /// One tile.
 struct Tile {
@@ -201,6 +208,8 @@ impl OverviewView {
                     for tile in row {
                         let (rect, resp) = ui.allocate_exact_size(egui::vec2(tile_width, TILE_HEIGHT), Sense::click());
                         self.tile(ui, rect, tile, current == tile.key, resp.hovered());
+                        let words = [tile.big.clone(), tile.line.clone(), tile.chip.as_ref().map_or(String::new(), |c| c.0.clone()), min_max(tile)];
+                        says(ui, &resp, current == tile.key, &tile.title, &words.into_iter().filter(|w| !w.is_empty()).collect::<Vec<_>>().join(", "));
                         if resp.hovered() {
                             out.footer = Some(t!("ov.tile.help", what = tile.title.clone()));
                         }
@@ -246,10 +255,7 @@ impl OverviewView {
             painter.text(egui::pos2(x, y), Align2::LEFT_TOP, fit(ui, &tile.line, &small, room), small.clone(), text);
         }
         y += 16.0;
-        let min_max = match (tile.sensor.min, tile.sensor.max) {
-            (Some(lo), Some(hi)) => t!("chart.min_max", min = fmt_value(&tile.sensor.kind, lo), max = fmt_value(&tile.sensor.kind, hi)),
-            _ => String::new(),
-        };
+        let min_max = min_max(tile);
         match &tile.chip {
             Some((chip, color)) => {
                 painter.text(egui::pos2(x, y), Align2::LEFT_TOP, fit(ui, chip, &small, room), small.clone(), *color);

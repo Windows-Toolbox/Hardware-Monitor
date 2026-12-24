@@ -14,6 +14,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::os::windows::process::CommandExt;
 use std::process::{Command, Stdio};
+use std::time::Duration;
 
 use kit::t;
 use regex::Regex;
@@ -793,18 +794,34 @@ pub fn parse_with(v: &Value, probes: &Probes) -> Data {
     categories.into_iter().filter(|(_, d)| !d.is_empty()).map(|(c, d)| (c.to_string(), d)).collect()
 }
 
+/// Windows answers in a second or two; this long means that it hangs.
+const READ_WAIT: Duration = Duration::from_secs(30);
+
+/// What a program prints – it is ended if that takes longer than `wait`.
+fn output_within(command: &mut Command, wait: Duration) -> std::io::Result<Vec<u8>> {
+    let mut child = command.stdout(Stdio::piped()).spawn()?;
+    let mut stdout = child.stdout.take().expect("piped");
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut out = vec![];
+        let _ = tx.send(std::io::Read::read_to_end(&mut stdout, &mut out).map(|_| out));
+    });
+    let out = rx.recv_timeout(wait);
+    if out.is_err() {
+        let _ = child.kill();
+    }
+    let _ = child.wait();
+    out.unwrap_or_else(|_| Err(std::io::Error::other(format!("no answer within {} s", wait.as_secs()))))
+}
+
 /// Runs `LhmBridge.exe --hardware-data` next to this exe (no admin rights needed) – a second or two.
 pub fn read() -> Result<HardwareData, String> {
     let exe = kit::app::program_dir().join("LhmBridge.exe");
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    let out = Command::new(&exe)
-        .arg("--hardware-data")
-        .creation_flags(CREATE_NO_WINDOW)
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
-        .map_err(|e| format!("{}: {e}", exe.display()))?;
-    let v: Value = serde_json::from_slice(&out.stdout).map_err(|e| format!("{}: {e}", exe.display()))?;
+    let mut command = Command::new(&exe);
+    command.arg("--hardware-data").creation_flags(CREATE_NO_WINDOW).stdin(Stdio::null()).stderr(Stdio::null());
+    let out = output_within(&mut command, READ_WAIT).map_err(|e| format!("{}: {e}", exe.display()))?;
+    let v: Value = serde_json::from_slice(&out).map_err(|e| format!("{}: {e}", exe.display()))?;
     for e in v["errors"].as_array().into_iter().flatten().filter_map(Value::as_str) {
         kit::app::log(&format!("hardware data: {e}"));
     }
@@ -921,6 +938,16 @@ pub fn model_names_as_text(data: &[(String, Vec<Device>)]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_program_that_hangs_is_ended() {
+        let quick = output_within(Command::new("cmd").args(["/c", "echo hello"]), Duration::from_secs(20)).unwrap();
+        assert_eq!(String::from_utf8_lossy(&quick).trim(), "hello");
+        let started = std::time::Instant::now();
+        assert!(output_within(Command::new("ping").args(["-n", "30", "127.0.0.1"]), Duration::from_millis(300)).is_err());
+        assert!(started.elapsed() < Duration::from_secs(10));
+    }
+
     use serde_json::json;
 
     #[test]

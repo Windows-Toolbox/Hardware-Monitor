@@ -111,6 +111,20 @@ pub struct Settings {
     pub window: String,
 }
 
+impl Settings {
+    /// Within what the page's sliders allow: a value typed into the file by hand must not stop the monitor.
+    pub fn checked(mut self) -> Settings {
+        self.icon_interval = self.icon_interval.clamp(0.5, 60.0);
+        self.popup_interval = self.popup_interval.clamp(0.5, 60.0);
+        self.energy_psu_efficiency = self.energy_psu_efficiency.clamp(50, 100);
+        self.cpu_hot_temp = self.cpu_hot_temp.clamp(41, 110);
+        self.cpu_warn_temp = self.cpu_warn_temp.clamp(40, self.cpu_hot_temp - 1);
+        self.gpu_hot_temp = self.gpu_hot_temp.clamp(41, 110);
+        self.gpu_warn_temp = self.gpu_warn_temp.clamp(40, self.gpu_hot_temp - 1);
+        self
+    }
+}
+
 impl Default for Settings {
     fn default() -> Self {
         Self {
@@ -394,9 +408,9 @@ impl Monitor {
             p.text(t!("page.sensor.text"));
             p.text(t!("page.colors.text"));
             // Yellow always below red: each slider ends where the other one starts.
-            p.slider(t!("page.cpu_yellow"), "cpu_warn_temp", 40.0, (s.cpu_hot_temp.min(101) - 1) as f64, 1.0, "°C");
+            p.slider(t!("page.cpu_yellow"), "cpu_warn_temp", 40.0, (s.cpu_hot_temp.clamp(41, 101) - 1) as f64, 1.0, "°C");
             p.slider(t!("page.cpu_red"), "cpu_hot_temp", (s.cpu_warn_temp.max(40) + 1) as f64, 110.0, 1.0, "°C");
-            p.slider(t!("page.gpu_yellow"), "gpu_warn_temp", 40.0, (s.gpu_hot_temp.min(101) - 1) as f64, 1.0, "°C");
+            p.slider(t!("page.gpu_yellow"), "gpu_warn_temp", 40.0, (s.gpu_hot_temp.clamp(41, 101) - 1) as f64, 1.0, "°C");
             p.slider(t!("page.gpu_red"), "gpu_hot_temp", (s.gpu_warn_temp.max(40) + 1) as f64, 110.0, 1.0, "°C");
         });
         p.section(t!("page.refresh"), |p| {
@@ -603,6 +617,9 @@ impl Program for Monitor {
                 if !self.running {
                     return Some(t!("toast.not_running"));
                 }
+                if self.report.phase == Phase::NotSetUp {
+                    return Some(t!("message.bridge_not_set_up"));
+                }
                 self.open_window(Some(if name == "show_power" { "tab.power" } else { "tab.fans" }));
             }
             "delete_power" => {
@@ -611,11 +628,7 @@ impl Program for Monitor {
                     self.energy_delete_asked = true;
                     return Some(t!("toast.deleted"));
                 }
-                let ok = [monitor::ENERGY_FILE, monitor::PLUG_FILE, monitor::MINUTES_FILE].iter().all(|f| {
-                    let file = app::data_dir().join(f);
-                    !file.exists() || std::fs::remove_file(&file).is_ok()
-                });
-                return Some(if ok { t!("toast.deleted") } else { t!("toast.delete_failed") });
+                return Some(if delete_logs() { t!("toast.deleted") } else { t!("toast.delete_failed") });
             }
             "open_folder" => {
                 let file = content::file();
@@ -632,9 +645,9 @@ impl Program for Monitor {
     }
 
     /// A second start of HardwareMonitor.exe, or "show" from the Toolbox (a click on a temperature): the detail
-    /// window while the monitor runs, else the settings.
+    /// window while the monitor runs, else the settings – also before "Set up": the window would stay empty.
     fn show(&mut self) {
-        if self.running {
+        if self.running && self.report.phase != Phase::NotSetUp {
             self.open_window(None);
         } else {
             show_settings();
@@ -643,6 +656,23 @@ impl Program for Monitor {
 }
 
 // ---------- the worker ----------
+
+/// The power logs on the disk – while no session holds them in memory.
+fn delete_logs() -> bool {
+    let mut ok = true;
+    for name in [monitor::ENERGY_FILE, monitor::PLUG_FILE, monitor::MINUTES_FILE] {
+        let file = app::data_dir().join(name);
+        ok &= !file.exists() || std::fs::remove_file(&file).is_ok();
+    }
+    ok
+}
+
+/// "Delete all saved data" while the monitor is started but reads nothing (not set up, or waiting after an error).
+fn delete_logs_if_asked(rt: &Runtime<Monitor>) {
+    if rt.with(|p, _| std::mem::take(&mut p.energy_delete_asked)) {
+        app::log(if delete_logs() { "the power logs were deleted" } else { "the power logs could not be deleted" });
+    }
+}
 
 fn publish(rt: &Runtime<Monitor>, report: Report) {
     let changed = rt.with(|p, _| std::mem::replace(&mut p.report, report.clone()) != report);
@@ -700,10 +730,18 @@ fn window_server(rt: Runtime<Monitor>) {
             std::thread::sleep(Duration::from_millis(500));
             continue;
         };
-        if let Some(old) = rt.with(|p, _| p.window.replace(conn.clone())) {
+        let taken = rt.with(|p, _| {
+            p.window_started = None;
+            p.running.then(|| p.window.replace(conn.clone()))
+        });
+        // Stopped before the window was there: the connection ends here, and with it the window.
+        let Some(old) = taken else {
+            conn.close();
+            continue;
+        };
+        if let Some(old) = old {
             old.close();
         }
-        rt.with(|p, _| p.window_started = None);
         let rt = rt.clone();
         std::thread::spawn(move || {
             while let Some(line) = conn.read_line() {
@@ -798,7 +836,14 @@ fn work(rt: Runtime<Monitor>) {
         }
         rt.with(|p, _| p.running = true);
         monitor::run(&rt);
-        rt.with(|p, _| p.running = false);
+        // A window that connected just now closes too, and what was asked for just before the end is still done.
+        if let Some(window) = rt.with(|p, _| {
+            p.running = false;
+            p.window.take()
+        }) {
+            window.close();
+        }
+        delete_logs_if_asked(&rt);
         publish(&rt, Report::starting());
     }
 }
@@ -930,10 +975,32 @@ mod tests {
         m.pumps_stopped = vec!["AIO".into(), "Loop 2".into()];
         let status = m.status(true);
         assert_eq!(status.state, Health::Bad);
-        assert_eq!(status.text, "Pump “AIO” has stopped: 0 rpm!  ·  Pump “Loop 2” has stopped: 0 rpm!  ·  CPU 45 °C");
+        assert_eq!(status.text, "Pump “AIO” has stopped: 0 RPM!  ·  Pump “Loop 2” has stopped: 0 RPM!  ·  CPU 45 °C");
         assert_eq!(m.tray().line, status.text);
         assert!(page(&m, &Settings::default()).contains("Pump “AIO” has stopped"));
         assert!(!Settings::default().pump_alarm, "the message is off by default");
+    }
+
+    #[test]
+    fn values_typed_into_the_file_stay_within_limits() {
+        assert_eq!(Settings::default().checked(), Settings::default());
+        let odd = Settings { icon_interval: 1e300, popup_interval: -1.0, energy_psu_efficiency: 0, cpu_hot_temp: 0, cpu_warn_temp: 300, gpu_hot_temp: 300, gpu_warn_temp: 0, ..Settings::default() }.checked();
+        assert_eq!((odd.icon_interval, odd.popup_interval, odd.energy_psu_efficiency), (60.0, 0.5, 50));
+        assert_eq!((odd.cpu_warn_temp, odd.cpu_hot_temp, odd.gpu_warn_temp, odd.gpu_hot_temp), (40, 41, 40, 110));
+    }
+
+    /// Before "Set up" there is nothing the detail window could show.
+    #[test]
+    fn no_window_before_the_set_up() {
+        kit::texts!();
+        kit::i18n::set_language("en");
+        let mut m = Monitor::new();
+        m.running = true;
+        m.report.phase = Phase::NotSetUp;
+        for action in ["show_power", "show_fans"] {
+            assert_eq!(m.action(action, &mut Settings::default()), Some(t!("message.bridge_not_set_up")));
+        }
+        assert!(m.window_started.is_none());
     }
 
     /// What deletes or resets asks through the kit – and then does it at once.

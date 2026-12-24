@@ -18,7 +18,7 @@ use crate::energy::num;
 use crate::hardware_data;
 use crate::link::{State, ToMonitor};
 use crate::sensors::{Hardware, Sensor};
-use crate::window::{ViewOut, extremes_bar, fmt_value};
+use crate::window::{ViewOut, extremes_bar, fmt_value, says, says_line};
 
 /// Reallocated / pending / uncorrectable sectors: raw > 0 = caution on a hard disk (like CrystalDiskInfo).
 const CAUTION_IDS: [u64; 3] = [0x05, 0xC5, 0xC6];
@@ -300,8 +300,10 @@ impl DriveView {
                 painter.text(egui::pos2(right - 85.0, y), Align2::RIGHT_CENTER, format!("{} %", num(life, 0)), font.clone(), text);
             }
             let temp = d.temp.map_or("–".to_string(), |t| format!("{} °C", num(t, 0)));
-            painter.text(egui::pos2(right - 145.0, y), Align2::RIGHT_CENTER, temp, font.clone(), status_color(ui, temp_status(d)));
+            painter.text(egui::pos2(right - 145.0, y), Align2::RIGHT_CENTER, &temp, font.clone(), status_color(ui, temp_status(d)));
             painter.text(egui::pos2(right - 290.0, y), Align2::LEFT_CENTER, format!("●  {}", status_word(&d.status)), font.clone(), status_color(ui, &d.status));
+            let words = [Some(status_word(&d.status)), Some(temp), d.life.map(|l| format!("{} %", num(l, 0))), Some(format!("{} h", grouped(d.hours)))];
+            says(ui, &resp, selected, &format!("{}  {}", d.number, d.model), &words.into_iter().flatten().collect::<Vec<_>>().join(", "));
             if resp.hovered() {
                 out.footer = Some(t!("health.list.help"));
             }
@@ -422,10 +424,12 @@ impl DriveView {
         // The SMART table, folded away until asked for.
         ui.add_space(10.0);
         let fold = ui.add(egui::Button::new(RichText::new(format!("{}  {}", if self.smart_open { "▾" } else { "▸" }, t!("health.smart", n = d.attributes.len()))).strong()).frame(false));
+        fold.widget_info(|| egui::WidgetInfo::labeled(egui::Role::DisclosureTriangle, ui.is_enabled(), t!("health.smart", n = d.attributes.len())));
+        ui::says_folding(ui, fold.id, self.smart_open);
         if fold.hovered() {
             out.footer = Some(t!("health.smart.help"));
         }
-        if fold.clicked() {
+        if fold.clicked() || ui::fold_asked(ui, fold.id) == Some(!self.smart_open) {
             self.smart_open = !self.smart_open;
             // Unfolded: up with it, so that the table is seen at once.
             if self.smart_open {
@@ -442,7 +446,8 @@ impl DriveView {
         let fixed: f32 = columns.iter().map(|c| c.1).sum();
         let widths: Vec<f32> = columns.iter().map(|c| if c.1 == 0.0 { (width - fixed - 12.0).max(120.0) } else { c.1 }).collect();
         let row = |ui: &mut egui::Ui, texts: [String; 6], color: Color32, dot: Option<Color32>, header: bool| {
-            let (rect, _) = ui.allocate_exact_size(egui::vec2(width, if header { 22.0 } else { 20.0 }), Sense::hover());
+            let (rect, resp) = ui.allocate_exact_size(egui::vec2(width, if header { 22.0 } else { 20.0 }), Sense::hover());
+            says_line(ui, &resp, &texts.iter().filter(|t| !t.is_empty()).cloned().collect::<Vec<_>>().join(", "));
             let painter = ui.painter_at(rect);
             let mut x = rect.min.x + 6.0;
             let font = FontId::proportional(if header { 12.0 } else { 12.5 });

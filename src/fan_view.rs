@@ -32,7 +32,7 @@ use crate::energy::num;
 use crate::fans::{self, Config};
 use crate::link::{Fan, State, ToMonitor};
 use crate::power_view::shade;
-use crate::window::ViewOut;
+use crate::window::{ViewOut, says, says_line};
 
 const T_MIN: i64 = 20;
 const T_MAX: i64 = 100;
@@ -432,6 +432,7 @@ impl FanView {
             let resp = ui.interact(link.expand(2.0), ui.make_persistent_id("fans_select_all"), Sense::click());
             painter.line_segment([egui::pos2(link.min.x, link.max.y), link.max], Stroke::new(1.0, accent.gamma_multiply(if resp.hovered() { 1.0 } else { 0.5 })));
             painter.galley(at, galley, accent);
+            resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Link, ui.is_enabled(), if all { t!("fans.select_one") } else { t!("fans.select_all") }));
             if resp.hovered() {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                 out.footer = Some(t!("fans.select_all.help"));
@@ -541,13 +542,15 @@ impl FanView {
         ui.add_space(4.0);
         let names: Vec<String> = sorted.unused.iter().map(|f| self.label(f)).collect();
         let arrow = if self.unused_open { "▾" } else { "▸" };
-        let text = format!("{arrow} {}", t!("fans.unused", names = names.join(", ")));
-        let r = ui.add(egui::Label::new(RichText::new(text).size(12.0).color(ui::muted(ui))).sense(Sense::click()));
+        let title = t!("fans.unused", names = names.join(", "));
+        let r = ui.add(egui::Label::new(RichText::new(format!("{arrow} {title}")).size(12.0).color(ui::muted(ui))).sense(Sense::click()));
+        r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::DisclosureTriangle, ui.is_enabled(), &title));
+        ui::says_folding(ui, r.id, self.unused_open);
         if r.hovered() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
             out.footer = Some(t!("fans.unused.help"));
         }
-        if r.clicked() {
+        if r.clicked() || ui::fold_asked(ui, r.id) == Some(!self.unused_open) {
             self.unused_open = !self.unused_open;
         }
         ui.add_space(2.0);
@@ -579,12 +582,17 @@ impl FanView {
             let tag = if fan.stopped { ui::bad(ui) } else { ui::accent(ui) };
             painter.text(egui::pos2(after + 8.0, y), Align2::LEFT_CENTER, t!("fans.pump.tag"), FontId::proportional(11.5), tag);
         }
+        let mut words = vec![];
+        if self.is_pump(fan) {
+            words.push(t!("fans.pump.tag"));
+        }
         if fan.kind != "gpu" {
             let speed = fan.fan_ids.iter().filter_map(|i| values.get(i)).map(|v| format!("{v:.0}")).collect::<Vec<_>>();
             let speed = if speed.is_empty() { "–".to_string() } else { format!("{} RPM", speed.join(" / ")) };
-            painter.text(egui::pos2(cols.speed, y), Align2::RIGHT_CENTER, speed, font.clone(), if fan.stopped { ui::bad(ui) } else { color });
+            painter.text(egui::pos2(cols.speed, y), Align2::RIGHT_CENTER, &speed, font.clone(), if fan.stopped { ui::bad(ui) } else { color });
+            words.push(speed);
         }
-        painter.text(egui::pos2(cols.control, y), Align2::RIGHT_CENTER, control, font.clone(), color);
+        painter.text(egui::pos2(cols.control, y), Align2::RIGHT_CENTER, &control, font.clone(), color);
         let warn = fan.note.as_deref().is_some_and(|n| n != "boost" && n != "check") && cfg.mode != "auto";
         let mode_color = if warn {
             ui::warn(ui)
@@ -593,7 +601,10 @@ impl FanView {
         } else {
             ui::muted(ui)
         };
-        painter.text(egui::pos2(cols.mode, y), Align2::LEFT_CENTER, mode_text(fan, &cfg), FontId::proportional(12.0), mode_color);
+        let mode = mode_text(fan, &cfg);
+        painter.text(egui::pos2(cols.mode, y), Align2::LEFT_CENTER, &mode, FontId::proportional(12.0), mode_color);
+        words.extend([control, mode]);
+        says(ui, &resp, selected, &if given.is_empty() { fan.name.clone() } else { format!("{given} ({})", fan.name) }, &words.join(", "));
         if resp.hovered() {
             out.footer = Some(if fan.stopped { t!("fans.pump.stopped.help") } else { t!("fans.list.help") });
         }
@@ -615,10 +626,13 @@ impl FanView {
                 painter.circle_stroke(info, 6.5, Stroke::new(1.0, muted));
                 painter.text(info, Align2::CENTER_CENTER, "i", FontId::proportional(10.0), muted);
                 let rpm = values.get(id).map_or("–".to_string(), |v| format!("{v:.0} RPM"));
-                painter.text(egui::pos2(cols.speed, y), Align2::RIGHT_CENTER, rpm, FontId::proportional(12.5), color);
+                painter.text(egui::pos2(cols.speed, y), Align2::RIGHT_CENTER, &rpm, FontId::proportional(12.5), color);
+                let mut line = format!("{}: {rpm}", t!("fans.channel", n = i + 1));
                 if per_channel && let Some(v) = values.get(&fan.control_ids[i]) {
                     painter.text(egui::pos2(cols.control, y), Align2::RIGHT_CENTER, format!("{v:.0} %"), FontId::proportional(12.5), muted);
+                    line += &format!(", {v:.0} %");
                 }
+                says_line(ui, &resp, &line);
                 if resp.hovered() {
                     out.footer = Some(t!("fans.channel.help", n = fan.fan_ids.len()));
                 }
@@ -987,5 +1001,61 @@ impl Columns {
     fn new(rect: egui::Rect) -> Columns {
         let mode = rect.max.x - 200.0;
         Columns { speed: mode - 92.0, control: mode - 14.0, mode }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sensors::{Hardware, Sensor};
+    use crate::window::testing::Screen;
+    use egui::Role;
+    use egui::accesskit::Action;
+
+    fn fan(n: usize, label: &str) -> Fan {
+        Fan { id: format!("c{n}"), kind: "case".into(), name: format!("Fan #{n}"), label: label.into(), control_ids: vec![format!("c{n}")], fan_ids: vec![format!("f{n}")], maximum: 100.0, ..Default::default() }
+    }
+
+    fn sensor(id: &str, value: f64) -> Sensor {
+        Sensor { id: id.into(), value, ..Default::default() }
+    }
+
+    /// The rows are painted by hand: a screen reader gets each with its name, its values and whether it is chosen, can
+    /// choose one, and folds out the ones that do not turn.
+    #[test]
+    fn a_screen_reader_gets_the_fans() {
+        kit::texts!();
+        kit::i18n::set_language("en");
+        let sensors = vec![sensor("f1", 900.0), sensor("c1", 40.0), sensor("f2", 1234.0), sensor("c2", 50.0), sensor("f3", 0.0), sensor("c3", 60.0)];
+        let hardware: Hardware = serde_json::from_value(json!({"id": "b", "type": "Motherboard", "name": "B", "sensors": sensors})).unwrap();
+        let state = State { hardware: Some(vec![hardware]), fans: vec![fan(1, ""), fan(2, "Back Fan"), fan(3, "")], ..Default::default() };
+        let (mut screen, mut view) = (Screen::new(), FanView { group: Some(Group::Board), ..Default::default() });
+        let mut draw = |screen: &mut Screen, events| {
+            let mut out = ViewOut::default();
+            screen.draw(events, |ui| view.show(ui, &state, true, &mut out));
+            assert!(out.send.is_empty(), "looking and choosing sets no fan");
+        };
+        draw(&mut screen, vec![]);
+        // In no order egui promises.
+        let rows = |screen: &Screen| {
+            let mut rows = screen.all(Role::ListBoxOption);
+            rows.sort();
+            rows
+        };
+        assert_eq!(rows(&screen), [("Back Fan (Fan #2)", "1234 RPM, 50 %, Auto"), ("Fan #1", "900 RPM, 40 %, Auto")].map(|(n, t)| (n.to_string(), t.to_string())));
+        assert_eq!((screen.named("Fan #1").is_selected(), screen.named("Back Fan (Fan #2)").is_selected()), (Some(true), Some(false)));
+
+        let click = screen.ask("Back Fan (Fan #2)", Action::Click);
+        draw(&mut screen, click);
+        draw(&mut screen, vec![]);
+        assert_eq!((screen.named("Fan #1").is_selected(), screen.named("Back Fan (Fan #2)").is_selected()), (Some(false), Some(true)));
+
+        let (unused, _) = screen.all(Role::DisclosureTriangle).remove(0);
+        for (action, count) in [(Action::Expand, 3), (Action::Expand, 3), (Action::Collapse, 2)] {
+            let events = screen.ask(&unused, action);
+            draw(&mut screen, events);
+            draw(&mut screen, vec![]);
+            assert_eq!(rows(&screen).len(), count, "{action:?}");
+        }
     }
 }
