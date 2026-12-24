@@ -1,8 +1,8 @@
 # Changelog
 
-## 1.0.0
+## 2.0.0
 
-First public version.
+The first version made for everybody.
 
 - CPU and GPU temperature as numbers in the taskbar, green, yellow or red – both, or only one of them.
 - A detail window with almost every value of the hardware: now, minimum, maximum, and the last hour as a curve.
