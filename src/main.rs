@@ -199,8 +199,10 @@ enum Phase {
 struct Report {
     phase: Phase,
     message: String,
-    /// "CPU 45 °C · GPU 38 °C".
+    /// "CPU 45 °C · GPU 38 °C"; one from its red limit on says so: "CPU 97 °C (too hot)".
     temps: String,
+    /// One of them is at its red limit. The Toolbox makes an alarm of it when it lasts.
+    too_hot: bool,
     power_summary: Option<String>,
     /// The numbers for the taskbar (empty when switched off), always in the order of `monitor::LIVE`.
     live: Vec<Live>,
@@ -210,11 +212,12 @@ struct Report {
 
 impl Report {
     fn starting() -> Report {
-        Report { phase: Phase::Starting, message: t!("message.starting"), temps: String::new(), power_summary: None, live: vec![], plug: None }
+        Report { phase: Phase::Starting, message: t!("message.starting"), temps: String::new(), too_hot: false, power_summary: None, live: vec![], plug: None }
     }
 
     fn health(&self) -> Health {
         match self.phase {
+            Phase::Running if self.too_hot => Health::Bad,
             Phase::Running => Health::Ok,
             Phase::Failed => Health::Bad,
             _ => Health::Warn,

@@ -355,6 +355,10 @@
     "de": "Lüfter {name}: wird geprüft (100 %, dann 40 %)",
     "en": "Fan {name}: being checked (100 %, then 40 %)"
   },
+  "status.too_hot": {
+    "de": "{temperature} (zu heiß)",
+    "en": "{temperature} (too hot)"
+  },
   "page.pump.stopped": {
     "de": "Pumpe „{name}“ steht: 0 U/min!",
     "en": "Pump “{name}” has stopped: 0 rpm!"

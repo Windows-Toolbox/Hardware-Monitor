@@ -203,6 +203,8 @@ beside the exe; the program in this repo's `dist\` reads the one of the repo.
   or "does not turn"; then the header is as set again. In the tab "Drives" a **forecast** of an SSD's life: the
   monitor notes once a day per drive what was written and the life left; from 3 days on it says "about 5 years at
   20 GB a day" (wear per GB written so far × GB a day lately)
+- ◐ Too hot is said (2026-12-24, tests only, not yet by hand): from the red limit of CPU or GPU on the status is red and says
+  "CPU 97 °C (too hot)", with or without the numbers in the taskbar. The Toolbox makes an alarm of it when it lasts 5 s
 - ✓ Tabs as in the board, part 4 (2026-12-21, tried by hand: the box on a 5800X3D, FPS of a game in a window
   beside the detail window; needs "Set up" once – the bridge is new): above
   the CPU tab a box with a Ryzen's **PPT, TDC and EDC** against their limits and the one closest to its limit, from

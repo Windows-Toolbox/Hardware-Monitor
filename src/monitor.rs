@@ -806,8 +806,14 @@ fn running_report(s: &Settings, cpu: Option<f64>, gpu: Option<Option<f64>>, summ
         "cpu" => Some((cpu, s.cpu_warn_temp, s.cpu_hot_temp, STRIPE_CPU)),
         _ => gpu.map(|gpu| (gpu, s.gpu_warn_temp, s.gpu_hot_temp, STRIPE_GPU)),
     };
+    let red = |value: Option<f64>, hot: u32| value.is_some_and(|v| v >= hot as f64);
     // The line in the order of the icons in the taskbar.
-    let parts: Vec<String> = s.icon_order.iter().filter(|k| LIVE.contains(&k.as_str())).filter_map(|k| of(k).map(|(value, ..)| format!("{} {}", k.to_uppercase(), shown(value)))).collect();
+    let parts: Vec<String> = s.icon_order.iter().filter(|k| LIVE.contains(&k.as_str())).filter_map(|k| of(k).map(|(value, _, hot, _)| {
+        let text = format!("{} {}", k.to_uppercase(), shown(value));
+        if red(value, hot) { t!("status.too_hot", temperature = text) } else { text }
+    })).collect();
+    // With or without the numbers in the taskbar.
+    let too_hot = LIVE.iter().filter_map(|k| of(k)).any(|(value, _, hot, _)| red(value, hot));
     let live = if s.taskbar_temps {
         let wanted = |kind: &str| !LIVE.contains(&s.taskbar_which.as_str()) || s.taskbar_which == kind;
         // One that is not wanted has no text: it gets no icon, and the other one keeps its own.
@@ -815,7 +821,7 @@ fn running_report(s: &Settings, cpu: Option<f64>, gpu: Option<Option<f64>>, summ
     } else {
         vec![]
     };
-    Report { phase: Phase::Running, message: t!("message.running"), temps: parts.join("  ·  "), power_summary: Some(summary), live, plug: (s.plug).then_some(plug) }
+    Report { phase: Phase::Running, message: t!("message.running"), temps: parts.join("  ·  "), too_hot, power_summary: Some(summary), live, plug: (s.plug).then_some(plug) }
 }
 
 /// The power line on the page: now, today, this month, in total. With a plug its measured values (the whole desk),
@@ -899,17 +905,38 @@ mod tests {
         let s = Settings { taskbar_temps: true, icon_order: vec!["gpu".into(), "cpu".into()], ..Settings::default() };
         let r = running_report(&s, Some(52.4), Some(Some(84.0)), String::new(), PlugView::default());
         // The line follows the order in the taskbar; the icons themselves always come CPU, GPU – each its own uid.
-        assert_eq!(r.temps, "GPU 84 °C  ·  CPU 52 °C");
+        assert_eq!(r.temps, "GPU 84 °C (too hot)  ·  CPU 52 °C");
         assert_eq!(r.live.iter().map(|l| (l.text.as_str(), l.state, l.stripe)).collect::<Vec<_>>(), vec![("52", Health::Ok, Some(STRIPE_CPU)), ("84", Health::Bad, Some(STRIPE_GPU))]);
         // Only one of them: the other has no text, so the GPU's number stays the second icon. The line has both.
         for (which, texts) in [("both", ["52", "84"]), ("cpu", ["52", ""]), ("gpu", ["", "84"]), ("nonsense", ["52", "84"])] {
             let r = running_report(&Settings { taskbar_which: which.into(), ..s.clone() }, Some(52.4), Some(Some(84.0)), String::new(), PlugView::default());
             assert_eq!(r.live.iter().map(|l| l.text.as_str()).collect::<Vec<_>>(), texts, "{which}");
-            assert_eq!(r.temps, "GPU 84 °C  ·  CPU 52 °C");
+            assert_eq!(r.temps, "GPU 84 °C (too hot)  ·  CPU 52 °C");
         }
         // Without a GPU temperature (Intel onboard graphics): only the CPU; off: no live displays.
         let r = running_report(&Settings::default(), None, None, String::new(), PlugView::default());
         assert_eq!((r.temps.as_str(), r.live.len()), ("CPU –", 0));
+    }
+
+    /// From the red limit on the program reports red: the Toolbox's alarm hangs on that. Yellow is no trouble, and neither is a
+    /// temperature that is missing.
+    #[test]
+    fn too_hot_is_red() {
+        kit::texts!();
+        kit::i18n::set_language("en");
+        // Also without the numbers in the taskbar.
+        for taskbar_temps in [false, true] {
+            let s = Settings { taskbar_temps, cpu_warn_temp: 80, cpu_hot_temp: 90, gpu_warn_temp: 75, gpu_hot_temp: 83, ..Settings::default() };
+            let of = |cpu, gpu| {
+                let r = running_report(&s, cpu, gpu, String::new(), PlugView::default());
+                (r.health(), r.line())
+            };
+            assert_eq!(of(Some(89.9), Some(Some(82.9))).0, Health::Ok);
+            assert_eq!(of(Some(90.0), Some(Some(40.0))), (Health::Bad, "CPU 90 °C (too hot)  ·  GPU 40 °C".into()));
+            assert_eq!(of(Some(50.0), Some(Some(83.0))), (Health::Bad, "CPU 50 °C  ·  GPU 83 °C (too hot)".into()));
+            assert_eq!(of(Some(97.0), None), (Health::Bad, "CPU 97 °C (too hot)".into()));
+            assert_eq!(of(None, Some(None)).0, Health::Ok);
+        }
     }
 
     /// A plug that takes long does not hold up the round; its answer comes in a later one, once.
