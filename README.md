@@ -95,7 +95,11 @@ program again and click **Uninstall**.
 
 ## More
 
-- [What the program does to your PC, and how to report a security problem](https://github.com/Windows-Toolbox/Hardware-Monitor/blob/main/SECURITY.md)
-- [For developers: building it, and how it works](https://github.com/Windows-Toolbox/Hardware-Monitor/blob/main/DEVELOPING.md)
-- [What is new](https://github.com/Windows-Toolbox/Hardware-Monitor/blob/main/CHANGELOG.md)
-- [License (MIT)](https://github.com/Windows-Toolbox/Hardware-Monitor/blob/main/LICENSE)
+| File | For | What is in it |
+|---|---|---|
+| [README.md](https://github.com/Windows-Toolbox/Hardware-Monitor/blob/main/README.md) | Users | What it can do, how to install and remove it |
+| [CHANGELOG.md](https://github.com/Windows-Toolbox/Hardware-Monitor/blob/main/CHANGELOG.md) | Users | What is new in each version; the section of a version also goes into the text of its release |
+| [RELEASE.md](https://github.com/Windows-Toolbox/Hardware-Monitor/blob/main/RELEASE.md) | Users | The installation text that stands on every release page |
+| [SECURITY.md](https://github.com/Windows-Toolbox/Hardware-Monitor/blob/main/SECURITY.md) | Careful users | What it changes on your PC, where it goes online, how to report a security problem |
+| [DEVELOPING.md](https://github.com/Windows-Toolbox/Hardware-Monitor/blob/main/DEVELOPING.md) | Developers | Building, testing, how it is put together, open ideas |
+| [LICENSE](https://github.com/Windows-Toolbox/Hardware-Monitor/blob/main/LICENSE) | Everybody | MIT: anyone may use the code, without warranty |

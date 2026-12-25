@@ -139,6 +139,25 @@ beside the exe; the program in this repo's `dist\` reads the one of the repo.
 | `.cargo/config.toml` | links the Visual C++ runtime into the exe – a fresh Windows may not have it |
 | `assets/`, `tools/make_icon.py` | `i18n.json` (all texts), `icon.ico` – drawn by `make_icon.py` (Pillow) |
 
+## How some values are made
+
+- **Ryzen's PPT, TDC and EDC** (the box above the CPU tab, `ryzen.rs`): from the SMU's PM table, through the PawnIO module LHM brings
+  along (no driver of our own). Only while the CPU tab is shown and at most every 2 s, since each reading asks the SMU to copy its table
+  (message 0x05, which changes no setting). The first copy after a start is often refused, so the bridge asks once more. Layouts of
+  Ryzen 3000 and 5000 (checked on a 5800X3D, table 0x380905); EDC is worked out like ryzen_monitor does.
+- **FPS** (`fps.rs`): an ETW session in the bridge on the frames programs present (DXGI, D3D9, the graphics kernel – like PresentMon,
+  nothing goes into the game), only while the overview is shown. The game is the program that presents and keeps the card's 3D engine
+  busy (≥ 10 %, Windows' "GPU Engine" counters), the one in front first.
+- **"Check" and "Check all"** (`fans.rs`): 5 s at 100 % and 5 s at 40 %, the speed measured in both: "follows the control", "does not
+  follow" (a 3-pin fan on PWM – DC in the BIOS) or "does not turn". Then the header is as set again.
+- **A pump** (`pumps` in `settings.json`): controlled it never runs below 60 %, "Check" leaves it out, and 0 rpm three times in a row
+  after it turned is said in red (a message only with “Show a window when a pump stops”).
+- **The forecast of an SSD's life** (`drive_log.rs`): wear per GB written so far × GB a day lately, from 3 days on.
+- **The memory's rated speed** (`panels.rs`): from the part number of G.Skill, Corsair, Kingston, Crucial Ballistix, TeamGroup and ADATA.
+- **Too hot**: from the red limit of CPU or GPU on the status is red and says so, with or without the numbers in the taskbar. The Toolbox
+  makes an alarm of it when it lasts 5 s.
+- **The smart plug** is read on a thread of its own, so one that does not answer holds up nothing.
+
 ## Rules for changes
 
 - Everything is Rust, except the bridge `bridge\LhmBridge.cs` (C#, because LibreHardwareMonitor is a .NET library).
@@ -157,80 +176,26 @@ beside the exe; the program in this repo's `dist\` reads the one of the repo.
 
 ## Checklist
 
-✓ checked, ◐ built, not checked by hand yet. (The dates before 2026-12-23 are from the time before the first public version.)
+What to try by hand after a change to it. ✓ tried by hand, ◐ so far only by the tests.
 
-- ✓ Tests: page keys, texts, settings of the Python version's time, the bars of the power chart, fan curves, the plug's log, drive
-  health rules, hardware data from the bridge's rows (and the overview's copy with its additions), the window's content
-  file, the board's tabs, the conversions and the voltages' colours, the memory's rating by part number
-- ✓ Set up / Test / Uninstall (2026-11-24): one admin prompt, the bridge reads with admin rights, Clean up leaves it
-  alone, Uninstall removes task and folder
-- ✓ The monitor (2026-11-24): status line, numbers in the taskbar with a stripe, privacy mode in the tray menu,
-  efficiency mode, the smart plug
-- ✓ The detail window (2026-11-24): list tabs (select, copy, fold), privacy mode, size and place kept; Power (views,
-  tiles, hover, Copy table), Fans (curve editor on real fans), Drive health, Hardware data (Overview / Details, Copy)
-- ✓ Fan curves and the window's place taken over from the Python version's `hardware_monitor.json` (2026-11-24,
-  on the developer PC; the old file went at the next start)
-- ✓ Fans tab with groups (2026-11-24, tried by hand 2026-12-21): the switch
-  Graphics card | Motherboard | CPU, fan channels with their hover text, headers that do not turn folded away, names
-  and "CPU fan" for headers (`fan_names`, `cpu_fans` in `settings.json`; the names also stand in the tab "All"; until 2026-12-20 the fans were in the list tabs too),
-  several fans edited together (Ctrl / Shift+click, "select all"), "Boost" (5 s at 100 %, the monitor ends it)
-- ✓ The detail window in the compact look of the kit (2026-11-24, tried by hand 2026-12-21): smaller text, tabs as text
-  with an underline, the fan groups as one switch, column headings in small capitals
-- ✓ Power tab, new (2026-11-24, tried by hand 2026-12-21): stacked bars
-  (CPU + GPU measured, everything else at the plug, the rest of the PC estimated where the plug did not measure),
-  the running bar with "expected" dashed, the average line, kWh | money, the line of the last 2 minutes, the month's
-  forecast; the setting "Chart" bars | lines on the page; logs of version 2 (old ones discarded); the view
-  "60 minutes" per minute in W (the last hour is saved once a minute and outlasts a restart); with lines, the running period's
-  point stands where it is expected to end (dashed) – too early in it, it is left out, so a new hour does not pull
-  the lines down
-- ✓ 2026-12-12, tried by hand 2026-12-21: **Test** while the monitor runs goes over its
-  connection (before, it always failed and held up the taskbar and the fans for 15 s); the smart plug is read on a
-  thread of its own, so one that does not answer holds up nothing (to try: pull it or its Wi-Fi for a minute)
-- ✓ Overview, minimum / maximum and history (2026-12-20, tried by hand 2026-12-21): the tab "Temperatures" became "Overview" (a tile
-  per device, a click shows its last hour); every list tab has the columns now / Min / Max since the monitor started,
-  "Reset" per tab (in the overview: all tabs) and a click on a row shows its last hour below it; the fans stand only
-  in the tab "Fans"; "Drives" and "Drive health" are one tab (the values of right now, the SMART table folded away);
-  in the background the monitor reads the cheap values each round, the card's main values through NVML, the whole
-  card every 30 s and the drives every minute
-- ✓ Tabs as in the board, part 2 (2026-12-20, tried by hand 2026-12-21): CPU, GPU, RAM and Motherboard in sections with their own names (some folded at the
-  start, the number of values beside each heading); the GPU tab's box (clock limited by …, power limit, PCIe link),
-  the RAM tab's box (speed now against the modules' rating – XMP works or not; the rating from the part number of
-  G.Skill, Corsair, Kingston, Crucial Ballistix, TeamGroup, ADATA), the voltages' colours and the conversion of
-  +12 V/+5 V on the MS-7D54; in "Hardware data" the additions in the overview and its copy (video memory and PCIe
-  link, BIOS version and date, the memory in total and its speed, the drives' link, the network's connection) and
-  as fields of their own (BIOS age with a hint from 12 months, the drives' health from the monitor)
-- ◐ Tabs as in the board, part 3 (2026-12-20, tried by hand on the real fans 2026-12-21; open: two headers do not
-  take their settings yet – probably because of the pump, left for later): in the tab "Fans" a
-  header can be marked as **Pump** (`pumps` in `settings.json`): controlled it never runs below 60 %, "Check" leaves
-  it out, and when a pump that turned reads 0 rpm three times in a row the page says so in red, the tab shows it red
-  and, with the switch “Show a window when a pump stops”, a message comes once. **Check** (one header) and **Check all** run headers 5 s at 100 % and 5 s at 40 %,
-  measure the speed in both and say "follows the control", "does not follow" (a 3-pin fan on PWM – DC in the BIOS)
-  or "does not turn"; then the header is as set again. In the tab "Drives" a **forecast** of an SSD's life: the
-  monitor notes once a day per drive what was written and the life left; from 3 days on it says "about 5 years at
-  20 GB a day" (wear per GB written so far × GB a day lately)
-- ◐ Too hot is said (2026-12-24, tests only, not yet by hand): from the red limit of CPU or GPU on the status is red and says
-  "CPU 97 °C (too hot)", with or without the numbers in the taskbar. The Toolbox makes an alarm of it when it lasts 5 s
-- ✓ Tabs as in the board, part 4 (2026-12-21, tried by hand: the box on a 5800X3D, FPS of a game in a window
-  beside the detail window; needs "Set up" once – the bridge is new): above
-  the CPU tab a box with a Ryzen's **PPT, TDC and EDC** against their limits and the one closest to its limit, from
-  the SMU's PM table through the PawnIO module LHM brings along (no driver of our own). Only while the CPU tab is
-  shown and at most every 2 s, since each reading asks the SMU to copy its table (message 0x05, which changes no
-  setting); the first copy after a start is often refused, so the bridge asks once more. Layouts of Ryzen 3000 and
-  5000 (checked on a 5800X3D, table 0x380905); EDC is worked out like ryzen_monitor does. **FPS** of the game as a
-  tile in the overview (switch on the page, off by default): an ETW session in the bridge on the frames programs
-  present (DXGI, D3D9, the graphics kernel – like PresentMon, nothing goes into the game), only while the overview
-  is shown; the game is the program that presents and keeps the card's 3D engine busy (≥ 10 %, Windows' "GPU
-  Engine" counters), the one in front first
-- ◐ The bridge hands the fans back by itself (2026-12-23): too hot, a command that hangs, a crash of the bridge. Tried with a pretend
-  LibreHardwareMonitor, never on real hardware; the decision has its own test
-- ◐ What cannot be read costs only itself (2026-12-24, tests with the pretend LibreHardwareMonitor only): a device or a group that fails is
-  named in the log once and the rest is shown; if the fans depend on it, they go back
-- ◐ "Set up" through `setup::plan` with the checksum of the bridge and PawnIO in a fixed version (2026-12-23)
+- ✓ Set up / Test / Uninstall: one admin prompt each, Uninstall removes task and folder
+- ✓ Taskbar numbers, status line, privacy mode in the tray menu, efficiency mode
+- ✓ The detail window: lists (select, copy, fold), minimum / maximum / last hour, Reset, size and place kept
+- ✓ Overview, CPU with the Ryzen box, GPU, RAM, Motherboard, Drives with the SMART table, Hardware data and its copy
+- ✓ Power: views, tiles, bars and lines, "expected", Copy table
+- ✓ FPS of a game in a window beside the detail window
+- ✓ Fans on the real hardware: curve, fixed, several together, names, Boost, Pump, Check. **Open:** two headers on the developer PC do
+  not take their settings, probably because of the pump
+- ◐ The smart plug or its Wi-Fi off for a minute: taskbar and fans go on
+- ◐ Too hot: the status turns red, the Toolbox gives an alarm
+- ◐ The bridge hands the fans back by itself: too hot, a command that hangs, a crash of the bridge, a device that cannot be read (only
+  with the pretend LibreHardwareMonitor)
+- ◐ "Set up" of 2.0.0 (checksum of the bridge, PawnIO in a fixed version)
 - ◐ A fresh PC from the release zip alone
 
 ## Later
 
-- **A better "expected" for the day and the month** (idea of 2026-11-24): today the running day is
-  expected to reach the average of the finished days, the month its pace so far. Better: a small method that looks
-  at how the days went before – weekdays against weekends, what a morning or an evening usually uses – and expects
-  the rest of the day or the month's remaining days from that.
+- **NVML again after a driver update**: it is opened once per connection to the bridge; if the update makes it fail, the GPU
+  temperature stays "–" until a restart. After a few errors in a row: open it again, and read through LHM until then.
+- **A better "expected" for the day and the month**: from how the days went before – weekdays against weekends, what a morning or an
+  evening usually uses – instead of the average of the finished days.
