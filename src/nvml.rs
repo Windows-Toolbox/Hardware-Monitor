@@ -4,8 +4,8 @@
 //! round, measured 2026-12-20), NVML gives one value in a fraction of a millisecond. The taskbar's temperature comes
 //! from here, and while the window is closed so do the GPU values the minimum, maximum and history keep (`values`) –
 //! LHM reads the whole card only every half minute then. Needs no admin rights. Without an Nvidia card there is no
-//! `Nvml` and everything goes through the bridge – as it does while the driver does not answer, e.g. after an update of
-//! it (`Link`).
+//! `Nvml` and everything goes through the bridge. While the driver does not answer, e.g. after an update of it, there is no
+//! temperature until it is opened again (`Link`).
 
 use std::ffi::c_void;
 use std::time::{Duration, Instant};
@@ -378,7 +378,7 @@ impl<C: Card, F: FnMut() -> Option<C>> Link<C, F> {
         self.card.as_ref()
     }
 
-    /// Once a round: the card's temperature, or `None` – then this round reads the card through LibreHardwareMonitor.
+    /// Once a round: the card's temperature, or `None` – then it has none this round (`monitor::asks_nvml`).
     pub fn temperature(&mut self, now: Instant) -> (Option<f64>, Option<Change>) {
         if let Some(card) = &self.card {
             let value = card.temperature();

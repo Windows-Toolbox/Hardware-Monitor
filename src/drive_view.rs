@@ -305,7 +305,11 @@ impl DriveView {
             let y = rect.center().y;
             let right = rect.max.x - 6.0;
             let text = ui.visuals().text_color();
-            painter.text(egui::pos2(rect.min.x + 6.0, y), Align2::LEFT_CENTER, title(d), font.clone(), text);
+            // A given name with the model behind it can be long: cut off before the next column.
+            let mut job = egui::text::LayoutJob::simple_singleline(title(d), font.clone(), text);
+            job.wrap = egui::text::TextWrapping::truncate_at_width((right - 290.0 - 8.0 - rect.min.x - 6.0).max(0.0));
+            let name = painter.layout_job(job);
+            painter.galley(egui::pos2(rect.min.x + 6.0, y - name.size().y / 2.0), name, text);
             painter.text(egui::pos2(right, y), Align2::RIGHT_CENTER, format!("{} h", grouped(d.hours)), font.clone(), text);
             if let Some(life) = d.life {
                 painter.text(egui::pos2(right - 85.0, y), Align2::RIGHT_CENTER, format!("{} %", num(life, 0)), font.clone(), text);

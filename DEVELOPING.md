@@ -54,8 +54,9 @@ word of your own when you start the built exe for a try: then it stays apart fro
   it goes into each value's minimum, maximum and last hour (`history.rs`) – in memory only, nothing is written to the
   disk, and gone when the monitor ends. Efficiency mode while
   the detail window is closed and no fan is controlled. It controls the fans, logs the power and reads the smart plug.
-- **When the Nvidia driver does not answer** (`nvml::Link`; an update of the driver breaks the connection for good): that round
-  already reads the card through LHM. After three failures in a row the connection is dropped and opened again every 30 s; the log
+- **When the Nvidia driver does not answer** (`nvml::Link`; an update of the driver breaks the connection for good): the
+  GPU has no temperature ("--") and fans that follow it go back to automatic. LHM is no way round it: it keeps its last value without an
+  error (tried 2026-12-26 with 0.9.6). After three failures in a row the connection is dropped and opened again every 30 s; the log
   says once that it is lost and once that it is back. `nvmlInit` pins `nvml.dll` in the process, so freeing it does not bring the new
   one: from the second time on it is loaded by its path in the driver store, which is another one for each version of the driver.
   A PC without such a card is asked once per connection to the bridge.
@@ -236,7 +237,7 @@ What to try by hand after a change to it. ✓ tried by hand, ◐ so far only by 
 - ◐ A fresh PC from the release zip alone
 - ◐ The logs of 2.0.0 are there after the update; an import of an export made by 2.0.0
 - ◐ A name for a device: pencil, F2, right click; after a restart; in the other tabs
-- **Open:** an update of the Nvidia driver while the monitor runs: the GPU temperature goes on, the log says "answers again" (tried only with a
+- **Open:** an update of the Nvidia driver while the monitor runs: "--" for up to half a minute, then the temperature is back and the log says "answers again" (tried only with a
   pretend card and by loading a second `nvml.dll` beside the first)
 
 ## Later

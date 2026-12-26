@@ -417,16 +417,15 @@ fn session(rt: &Runtime<Monitor>, b: &Bridge, history: &mut History, pump_watch:
             efficiency = Some(on);
         }
 
-        // The GPU through LHM every round only if NVML cannot give the chosen sensor – or does not answer: read before the
-        // bridge is asked, so that already the first round without it has LHM's values.
+        // The GPU through LHM every round only if NVML cannot give the chosen sensor.
         let (gpu_temp, change) = driver.temperature(Instant::now());
         match change {
-            Some(nvml::Change::Lost) => app::log("the Nvidia driver does not answer any more (was it updated?) – the graphics card is read through LibreHardwareMonitor until it does"),
+            Some(nvml::Change::Lost) => app::log("the Nvidia driver does not answer any more (was it updated?) – no temperature of the graphics card until it does, and fans that follow it are left to the automatic"),
             Some(nvml::Change::Back) => app::log("the Nvidia driver answers again"),
             None => {}
         }
         let nvml = driver.card();
-        let gpu_by_nvml = gpu_temp.is_some() && (s.gpu_sensor == "auto" || s.gpu_sensor == "GPU Core");
+        let gpu_by_nvml = asks_nvml(&s.gpu_sensor, driver.known(), nvml.is_some());
         let mut types: Vec<&str> = sensors::types("cpu").to_vec();
         for device in ["ram", "motherboard", "network"] {
             types.extend(sensors::types(device));
@@ -505,7 +504,7 @@ fn session(rt: &Runtime<Monitor>, b: &Bridge, history: &mut History, pump_watch:
 
         let cpu = reading.temperature("cpu", &sensors::priority(&s.cpu_sensor, &sensors::CPU_SENSORS));
         let gpu = if gpu_by_nvml { gpu_temp } else { reading.temperature("gpu", &sensors::priority(&s.gpu_sensor, &sensors::GPU_SENSORS)) };
-        // Also while neither the driver nor LHM has a value of it: its icon in the taskbar stays, with "--".
+        // Also while the driver has no value of it: its icon in the taskbar stays, with "--".
         let has_gpu = driver.known() || reading.has_temperature("gpu");
 
         // Power: measured CPU and GPU, the rest from the settings – or the battery's discharge rate.
@@ -825,6 +824,13 @@ fn shows(want: &link::Want, device: &str) -> bool {
     }
 }
 
+/// Whether the GPU's temperature and power are the driver's alone – with no value from it there is none, and the fans that
+/// follow it go back to automatic. LHM is no way round a driver that does not answer: it keeps its last value then, without an
+/// error, so a fan would follow a temperature that no longer changes; and beside an AMD GPU it may mean that one.
+fn asks_nvml(sensor: &str, known: bool, connected: bool) -> bool {
+    known && (!connected || sensor == "auto" || sensor == "GPU Core")
+}
+
 /// The ids of the Nvidia card's values by (type, name) – for NVML's values (`Nvml::values`), which have no ids.
 fn card_ids(hardware: &[Hardware]) -> HashMap<(String, String), String> {
     let mut ids = HashMap::new();
@@ -926,6 +932,16 @@ fn summary(s: &Settings, estimate: f64, cpu_gpu: f64, plug: Option<f64>, energy:
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A frozen or another card's temperature is worse than none: LHM only for a sensor NVML lacks, and only while the driver
+    /// answers – or on a PC without an Nvidia card.
+    #[test]
+    fn no_way_round_a_driver_that_does_not_answer() {
+        for sensor in ["auto", "GPU Core"] {
+            assert!(asks_nvml(sensor, true, true) && asks_nvml(sensor, true, false) && !asks_nvml(sensor, false, false));
+        }
+        assert!(!asks_nvml("GPU Hot Spot", true, true) && asks_nvml("GPU Hot Spot", true, false) && !asks_nvml("GPU Hot Spot", false, false));
+    }
 
     /// Found again by its serial number – but an exchanged plug is found too, after a few minutes.
     #[test]

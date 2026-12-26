@@ -1185,7 +1185,8 @@ impl App {
     /// in Explorer; Escape leaves the name as it was.
     fn name_field(&mut self, ui: &mut egui::Ui, row: &egui::Response, place: egui::Rect) -> Option<ToMonitor> {
         let r = self.renaming.as_mut()?;
-        let edit = egui::TextEdit::singleline(&mut r.text).id(row.id.with("name")).hint_text(&r.original).char_limit(device_names::LONGEST).font(FontId::proportional(13.0)).margin(egui::Margin::symmetric(4, 1));
+        // By the device: the row's own id is another one as soon as a row above it comes or goes, and the field would lose the keyboard.
+        let edit = egui::TextEdit::singleline(&mut r.text).id(egui::Id::unique(("device_name", &r.key))).hint_text(&r.original).char_limit(device_names::LONGEST).font(FontId::proportional(13.0)).margin(egui::Margin::symmetric(4, 1));
         let field = ui.put(place, edit);
         ui.ctx().accesskit_node_builder(field.id, |node| node.set_label(t!("hw.rename.field", name = r.original)));
         if r.fresh {
@@ -1664,6 +1665,27 @@ mod tests {
         w.press(Key::Enter, Modifiers::NONE);
         assert_eq!(w.sent(), sent("usb|0DB0:0076", "", "USB device (MSI)", false));
         assert_eq!(w.rows(Role::ListBoxOption), ["Receiver", "USB device (MSI)"]);
+    }
+
+    /// The drives' health arrives while a name is typed: more rows above the field, and the typing goes on.
+    #[test]
+    fn the_name_field_keeps_the_keyboard_when_rows_come() {
+        let mut w = Window::new("rows", json!({"disks": [{"DeviceId": "0", "FriendlyName": "SSD", "SerialNumber": "S1"}], "usb": [usb("046D&PID_C539", "Receiver")]}));
+        w.app.hw_overview = false;
+        w.draw(vec![]);
+        let row = egui::pos2(60.0, w.middle("Receiver").y);
+        w.click(row, PointerButton::Primary);
+        w.press(Key::F2, Modifiers::NONE);
+        assert_eq!(w.fields(), 1);
+        w.write("Mou");
+        let before = w.rows(Role::ListBoxOption).len();
+        w.state(|s| s.drives = Some(json!({"drives": [{"number": 0, "model": "SSD", "serial": "S1", "nvme": true, "ssd": true, "status": "Good", "life": 90.0, "hours": 10, "attributes": []}]})));
+        w.draw(vec![]);
+        w.draw(vec![]);
+        assert!(w.rows(Role::ListBoxOption).len() > before, "a row more");
+        w.write("se");
+        w.press(Key::Enter, Modifiers::NONE);
+        assert_eq!((w.fields(), w.sent()), (0, sent("usb|046D:C539", "Mouse", "Receiver", false)));
     }
 
     #[test]

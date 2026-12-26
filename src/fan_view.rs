@@ -219,6 +219,12 @@ impl FanView {
         if self.is_pump(fan) { fan.minimum.max(fans::PUMP_MIN) } else { fan.minimum }
     }
 
+    /// Where the editor's limit lies for these fans: the lowest of theirs, as they all get what it shows – one with a higher
+    /// limit (a pump) keeps to its own.
+    fn floor_of(&self, fans: &[Fan]) -> f64 {
+        fans.iter().map(|f| self.floor(f)).reduce(f64::min).unwrap_or(0.0)
+    }
+
     /// A check runs (or was just asked for).
     fn checking(&self, fan: &Fan) -> bool {
         fan.note.as_deref() == Some("check") || self.checks_sent.get(&fan.id).is_some_and(|t| t.elapsed() < EDIT_WAIT)
@@ -822,7 +828,7 @@ impl FanView {
                 ui.add_space(12.0);
                 ui.spacing_mut().slider_width = (ui.available_width() - 80.0).max(100.0);
                 // From the limit on. A value saved below it shows as the limit, and stays saved until this one is moved.
-                let least = (self.floor(fan).ceil() as i64).min(100);
+                let least = (self.floor_of(chosen).ceil() as i64).min(100);
                 let mut shown = cfg.fixed.max(least);
                 let r = ui.add(egui::Slider::new(&mut shown, least..=100).suffix(" %"));
                 if r.changed() {
@@ -841,13 +847,13 @@ impl FanView {
             }
             "curve" => {
                 ui.add_space(6.0);
-                if self.curve(ui, state, fan, &mut cfg, out) {
+                if self.curve(ui, state, fan, self.floor_of(chosen), &mut cfg, out) {
                     changed = true;
                 }
             }
             _ => {}
         }
-        if self.is_pump(fan) && cfg.mode != "auto" {
+        if let Some(fan) = chosen.iter().find(|f| self.is_pump(f)).filter(|_| cfg.mode != "auto") {
             ui.add_space(4.0);
             ui.add(egui::Label::new(RichText::new(t!("fans.pump.floor", pct = format!("{:.0}", fans::PUMP_MIN.max(fan.minimum)))).size(12.0).color(ui::muted(ui))).wrap());
         } else if fan.minimum > 0.0 && cfg.mode != "auto" {
@@ -864,11 +870,11 @@ impl FanView {
     }
 
     /// The curve editor. True when the curve changed and is to be sent.
-    fn curve(&mut self, ui: &mut egui::Ui, state: &State, fan: &Fan, cfg: &mut Config, out: &mut ViewOut) -> bool {
+    fn curve(&mut self, ui: &mut egui::Ui, state: &State, fan: &Fan, floor: f64, cfg: &mut Config, out: &mut ViewOut) -> bool {
         let mut send = false;
         // Below the chart: the live line and "Default curve".
         let below = 30.0;
-        let floor = self.floor(fan);
+        let own = self.floor(fan);
         let note = if floor > 0.0 { 40.0 } else { 0.0 };
         let size = egui::vec2(ui.available_width(), (ui.available_height() - below - note).max(CURVE_MIN));
         let (rect, resp) = ui.allocate_exact_size(size, Sense::click_and_drag());
@@ -964,7 +970,7 @@ impl FanView {
         let temp = temperature(state, &cfg.source);
         let live = match temp {
             Some(temp) => {
-                let pct = if temp >= hot as f64 { 100.0 } else { fans::curve_value(&cfg.curve, temp) }.clamp(floor, fan.maximum.max(floor));
+                let pct = if temp >= hot as f64 { 100.0 } else { fans::curve_value(&cfg.curve, temp) }.clamp(own, fan.maximum.max(own));
                 let at = plot.to_xy(temp.clamp(T_MIN as f64, T_MAX as f64), pct);
                 painter.line_segment([egui::pos2(at.x, plot.top), egui::pos2(at.x, bottom)], Stroke::new(1.0, muted));
                 painter.circle(at, 4.0, ui.visuals().strong_text_color(), Stroke::new(2.0, ui.visuals().extreme_bg_color));
@@ -1144,6 +1150,24 @@ mod tests {
         assert!(sentence(&screen, "never below 60 %") && !sentence(&screen, "Only with Auto"));
     }
 
+    /// A pump and a fan together: the editor shows what both are sent, not the pump's own limit.
+    #[test]
+    fn a_pump_does_not_change_what_the_others_are_shown() {
+        kit::texts!();
+        kit::i18n::set_language("en");
+        let fans = vec![Fan { minimum: 30.0, pump: true, ..fan(1, "") }, Fan { minimum: 30.0, ..fan(2, "") }];
+        let sensors = vec![sensor("f1", 900.0), sensor("c1", 60.0), sensor("f2", 900.0), sensor("c2", 50.0)];
+        let hardware: Hardware = serde_json::from_value(json!({"id": "b", "type": "Motherboard", "name": "B", "sensors": sensors})).unwrap();
+        let state = State { hardware: Some(vec![hardware]), fans: fans.clone(), ..Default::default() };
+        let (mut screen, mut view) = (Screen::new(), FanView::default());
+        view.edit = Some(Edit { id: "c1".into(), config: Config { mode: "fixed".into(), fixed: 50, ..Config::default_for("case") } });
+        screen.draw(vec![], |ui| view.editor(ui, &state, &fans, &mut ViewOut::default()));
+        let shown: Vec<String> = [Role::SpinButton, Role::Slider].into_iter().flat_map(|r| screen.all(r)).map(|(n, m)| format!("{n} {m}")).collect();
+        assert!(shown.iter().any(|t| t.contains("50")) && !shown.iter().any(|t| t.contains("60")), "{shown:?}");
+        assert!(screen.all(Role::Label).iter().any(|(t, _)| t.contains("never below 60 %")));
+        assert_eq!((view.floor_of(&fans), view.floor_of(&fans[..1])), (30.0, 60.0));
+    }
+
     /// Points saved below the limit stand on it. Dragging one saves it at the limit at the lowest, and leaves the others alone.
     #[test]
     fn dragging_a_point_stops_at_the_limit() {
@@ -1156,7 +1180,7 @@ mod tests {
             let mut sent = false;
             screen.draw(events, |ui| {
                 area = ui.available_rect_before_wrap();
-                sent = view.curve(ui, &state, &header, cfg, &mut ViewOut::default());
+                sent = view.curve(ui, &state, &header, 30.0, cfg, &mut ViewOut::default());
             });
             (sent, area)
         };
