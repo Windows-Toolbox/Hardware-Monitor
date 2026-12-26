@@ -1,12 +1,13 @@
 //! The tab "Power" of the detail window: the power right now (with a line of the last two minutes), today, this
-//! month (and the month at the same pace) and how long the PC has been on, and a chart of the log – per minute for
+//! month (and what is expected until its end) and how long the PC has been on, and a chart of the log – per minute for
 //! the last 60 minutes (in W, from the monitor's memory), per hour for the last 24 hours, per day for the last 30
 //! days, per month for the last 12 months.
 //!
 //! Each bar is stacked (`energy::bars`): CPU + GPU as their sensors measure them; above them everything else the
 //! smart plug measured; where the plug did not measure (or there is none) the rest of the PC as estimated. The bar
-//! still running carries, dashed, what is expected until its end: the hour at its pace so far, the day up to the
-//! average of the finished days, the month up to the forecast. A dashed line marks the average of the finished bars.
+//! still running carries, dashed, what is expected until its end: the hour at its pace so far, the day and the month
+//! from what days like them usually used (`forecast.rs`) – with too few days logged for that the day up to the average
+//! of the finished days, the month at the same pace; the texts say which of the two it is. A dashed line marks the average of the finished bars.
 //! The setting `power_chart` draws separate lines instead (the total, CPU + GPU, the rest); there the running
 //! period's point stands where it is expected to end (dashed), or – too early to tell – not yet, so that a new hour
 //! does not pull the lines down. The axis counts energy or – switched – what it costs. Hovering over a bar: its values in the footer; "Copy table" copies them all
@@ -20,6 +21,7 @@ use kit::t;
 use kit::ui;
 
 use crate::energy::{self, Bar, num};
+use crate::forecast;
 use crate::link::{Settings, State};
 use crate::window::ViewOut;
 
@@ -95,8 +97,9 @@ impl PowerView {
         }
     }
 
-    /// What the running bar (the last one) is expected to add until its end.
-    fn expected(&self, bars: &[Bar], forecast: Option<f64>, minute: u32) -> f64 {
+    /// What the running bar (the last one) is expected to add until its end. `day`: the whole of today as usual, if enough days are
+    /// logged; `month`: the whole month as the tile says it.
+    fn expected(&self, bars: &[Bar], day: Option<f64>, month: Option<f64>, minute: u32) -> f64 {
         let Some((last, done)) = bars.split_last() else { return 0.0 };
         let total = last.total();
         if total <= 0.0 {
@@ -107,11 +110,12 @@ impl PowerView {
             "hour" if last.seconds >= 10.0 => total * 60.0 / last.seconds.min(60.0) - total,
             // Too early in the hour, the pace says little.
             "day" if minute >= 5 => total * 60.0 / minute as f64 - total,
+            "month" if day.is_some() => day.map_or(0.0, |d| (d - total).max(0.0)),
             "month" => {
                 let finished: Vec<f64> = done.iter().map(Bar::total).filter(|t| *t > 0.0).collect();
                 if finished.is_empty() { 0.0 } else { (finished.iter().sum::<f64>() / finished.len() as f64 - total).max(0.0) }
             }
-            "year" => forecast.map_or(0.0, |f| (f - total).max(0.0)),
+            "year" => month.map_or(0.0, |f| (f - total).max(0.0)),
             _ => 0.0,
         }
     }
@@ -136,8 +140,11 @@ impl PowerView {
         }
         .unwrap_or_default();
         let totals = estimate.map(|e| energy::totals_of(e, plug_hours, &energy::today())).unwrap_or_default();
-        let forecast = totals.month_since.as_deref().and_then(|d| energy::forecast(totals.month, d, now));
-        let expected = self.expected(&bars, forecast, now.4);
+        let usual = estimate.map(|e| forecast::expected(e, plug_hours, &totals, now)).unwrap_or_default();
+        let forecast = usual.month.or_else(|| totals.month_since.as_deref().and_then(|d| energy::forecast(totals.month, d, now)));
+        let expected = self.expected(&bars, usual.day, forecast, now.4);
+        // How the day and the month are worked out: ".usual", or with too few days ".pace".
+        let way = |usual: Option<f64>| if usual.is_some() { "usual" } else { "pace" };
         // Too early in the running period to tell where it ends: the lines leave it out.
         let early = bars.last().is_some_and(|b| match self.view {
             "hour" => b.seconds < 10.0,
@@ -229,7 +236,7 @@ impl PowerView {
         let energy_tile = |wh: f64| if wh > 0.0 { (energy::fmt_kwh(wh), cost(wh)) } else { ("–".to_string(), String::new()) };
         let (today_value, today_sub) = energy_tile(totals.today);
         let (month_value, month_sub) = energy_tile(totals.month);
-        let forecast_line = forecast.map(|f| t!("power.forecast", energy = energy::fmt_kwh(f), cost = cost(f)));
+        let forecast_line = forecast.map(|f| t!(&format!("power.forecast.{}", way(usual.month)), energy = energy::fmt_kwh(f), cost = cost(f)));
         let tiles = [
             (t!("power.tile.now"), now_value, now_sub, None, now_help),
             (t!("power.tile.today"), today_value, today_sub, None, t!("power.help.today")),
@@ -257,7 +264,7 @@ impl PowerView {
                     now_rect = Some(frame.response.rect);
                 }
                 if over_forecast {
-                    out.footer = Some(format!("{} {}", forecast_line.clone().unwrap_or_default(), t!("power.help.forecast")));
+                    out.footer = Some(format!("{} {}", forecast_line.clone().unwrap_or_default(), t!(&format!("power.help.forecast.{}", way(usual.month)))));
                 } else if ui.rect_contains_pointer(frame.response.rect) {
                     out.footer = Some(help);
                 }
@@ -280,7 +287,16 @@ impl PowerView {
         ui.add_space(8.0);
         ui.label(ui::caption(ui, &t!(&format!("power.chart.{}", self.view))));
         ui.add_space(2.0);
-        ui.horizontal_wrapped(|ui| self.legend(ui, &bars, expected, lines));
+        // What "expected" means here – the hour and the minute go on at their own pace, which needs no words.
+        let (expected_text, expected_help) = match self.view {
+            "month" => (t!(&format!("power.legend.expected.day.{}", way(usual.day))), Some(t!(&format!("power.help.expected.day.{}", way(usual.day))))),
+            "year" => (t!(&format!("power.legend.expected.month.{}", way(usual.month))), Some(t!(&format!("power.help.forecast.{}", way(usual.month))))),
+            _ => (t!("power.legend.expected"), None),
+        };
+        let over_expected = ui.horizontal_wrapped(|ui| self.legend(ui, &bars, (expected > 0.0).then_some(expected_text), lines)).inner;
+        if over_expected && let Some(help) = expected_help {
+            out.footer = Some(help);
+        }
         ui.add_space(4.0);
         let axis = self.axis(s);
         if let Some(text) = self.chart(ui, &bars, expected, early, lines, &axis, &cost) {
@@ -315,8 +331,9 @@ impl PowerView {
         }
     }
 
-    /// The legend: what the parts (or lines) and the dashed box mean – only what is shown.
-    fn legend(&self, ui: &mut egui::Ui, bars: &[Bar], expected: f64, lines: bool) {
+    /// The legend: what the parts (or lines) and the dashed box mean – only what is shown. True: the mouse is on `expected`, the
+    /// words for the dashed box.
+    fn legend(&self, ui: &mut egui::Ui, bars: &[Bar], expected: Option<String>, lines: bool) -> bool {
         let [cg, rest, guessed] = part_colors(ui);
         let muted = ui::muted(ui);
         let sum = |f: fn(&Bar) -> f64| bars.iter().map(f).sum::<f64>();
@@ -340,9 +357,10 @@ impl PowerView {
                 }
             }
         }
-        if expected > 0.0 {
-            items.push((muted, t!("power.legend.expected"), 2));
+        if let Some(text) = expected {
+            items.push((muted, text, 2));
         }
+        let mut over = false;
         ui.spacing_mut().item_spacing.x = 5.0;
         for (color, text, kind) in items {
             let (rect, _) = ui.allocate_exact_size(egui::vec2(10.0, 10.0), Sense::hover());
@@ -356,9 +374,10 @@ impl PowerView {
                     painter.rect_filled(rect, 2.0, color);
                 }
             }
-            ui.label(RichText::new(text).size(11.5).color(muted));
+            over |= ui.label(RichText::new(text).size(11.5).color(muted)).hovered() && kind == 2;
             ui.add_space(10.0);
         }
+        over
     }
 
     /// Draws the chart into the rest of the tab; the footer text of the bar under the mouse comes back.
@@ -567,4 +586,55 @@ impl PowerView {
 fn currency(s: &Settings) -> String {
     let c = s.energy_currency.trim();
     if c.is_empty() { t!("power.table.cost") } else { c.to_string() }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::window::testing::Screen;
+    use egui::Role;
+
+    /// The tile, the dashed box in the views 30 days and 12 months, and what the texts say belong together – as usual on such
+    /// days, or the old way with too few of them.
+    #[test]
+    fn what_is_expected_and_how_agree() {
+        kit::texts!();
+        kit::i18n::set_language("en");
+        let (y, m, d, h, _) = energy::now_minute();
+        let today = energy::days_from_civil(y, m, d);
+        for (days, way) in [(40, ["Expected", "as usual on such days"]), (1, ["At this pace", "average"])] {
+            let mut hours = energy::Hours::new();
+            for back in 1..=days {
+                let (y, m, d) = energy::civil_from_days(today - back);
+                hours.extend((0..24).map(|h| (format!("{y:04}-{m:02}-{d:02}T{h:02}"), [100.0, 3600.0, 50.0])));
+            }
+            hours.insert(format!("{y:04}-{m:02}-{d:02}T{h:02}"), [0.5, 18.0, 0.2]);
+            let state = State { hours: Some(hours.clone()), ..Default::default() };
+            for view in ["month", "year"] {
+                let (mut screen, mut tab) = (Screen::new(), PowerView { view, ..Default::default() });
+                screen.draw(vec![], |ui| tab.show(ui, &state, &mut ViewOut::default()));
+                let texts: Vec<String> = screen.all(Role::Label).into_iter().map(|(name, _)| name).collect();
+                let has = |part: &str| texts.iter().any(|t| t.contains(part));
+                assert!(has(&format!("{} ≈", way[0])), "{view}, {days} days: {texts:?}");
+                // On the last day of a month the pace can end below what is used: then there is no box.
+                assert!(has(way[1]) || (days == 1 && view == "year"), "{view}, {days} days: {texts:?}");
+                assert!(texts.iter().all(|t| !t.starts_with("power.")), "{texts:?}");
+            }
+            let totals = energy::totals_of(&hours, None, &energy::today());
+            let usual = forecast::expected(&hours, None, &totals, energy::now_minute());
+            assert_eq!((usual.day.is_some(), usual.month.is_some()), (days == 40, days == 40));
+        }
+    }
+
+    /// Too few days: exactly the numbers of before.
+    #[test]
+    fn with_too_few_days_the_day_goes_up_to_the_average() {
+        let bar = |cpu_gpu: f64| Bar { start: (2026, 11, 18, 0, 0), cpu_gpu, rest: 0.0, estimated: 0.0, seconds: 60.0 };
+        let bars = [bar(1000.0), bar(0.0), bar(3000.0), bar(500.0)];
+        let view = |view| PowerView { view, ..Default::default() };
+        assert_eq!(view("month").expected(&bars, None, Some(9e9), 0), 1500.0);
+        assert_eq!(view("month").expected(&bars, Some(2600.0), Some(9e9), 0), 2100.0);
+        assert_eq!(view("year").expected(&bars, Some(1.0), Some(4000.0), 0), 3500.0);
+        assert_eq!(view("year").expected(&bars, None, None, 0), 0.0);
+    }
 }

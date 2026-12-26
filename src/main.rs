@@ -21,6 +21,7 @@ mod drive_view;
 mod energy;
 mod fan_view;
 mod fans;
+mod forecast;
 mod fps;
 mod hardware_data;
 mod history;

@@ -30,7 +30,9 @@ kit is used instead.
 `cargo test` runs the unit tests, also the bridge's in C#, compiled with the csc.exe of Windows into a temporary folder: its decision
 about the heat (`bridge\EmergencyTest.cs`), and the bridge itself with a pretend LibreHardwareMonitor (`bridge\FakeLhm.cs`), whose devices
 fail in every way the bridge must stand. That one touches no hardware, needs no admin rights and has names of its own (pipe, FPS
-session, the fan chip's mutex), so it runs beside a bridge in use. `cargo test real -- --ignored --nocapture` asks the real bridge and the plug (sets no fan). Set `TOOLBOX_SANDBOX` to a
+session, the fan chip's mutex), so it runs beside a bridge in use. `cargo test real -- --ignored --nocapture` asks the real bridge and the plug (sets no fan). `cargo test how_far_off
+-- --ignored --nocapture` measures what the Power tab expects against copies of real power logs (`HM_LOGS` = their folder; it prints only
+average errors). Set `TOOLBOX_SANDBOX` to a
 word of your own when you start the built exe for a try: then it stays apart from an installed one.
 
 ## How it fits together
@@ -137,6 +139,7 @@ beside the exe; the program in this repo's `dist\` reads the one of the repo.
 | `src/probe.rs` | PCIe link, SATA speed, network connection – from Windows, without admin rights |
 | `src/panels.rs` | the boxes above the tabs GPU (clock limit, power limit, PCIe), RAM (speed, XMP) and Motherboard (the voltages' colours) |
 | `src/fans.rs`, `src/energy.rs`, `src/plug.rs` | fan curves, "Check", pumps, the power estimate and logs, the smart plug (Modbus TCP, mDNS) |
+| `src/forecast.rs` | what today and this month are expected to use, from what days like them usually used |
 | `src/drive_log.rs` | the drives' wear, one entry a day (`data\hardware_monitor_drives.json`), and the forecast of their life from it |
 | `src/window.rs`, `src/link.rs` | the detail window and what goes between it and the monitor |
 | `src/history.rs`, `src/chart.rs` | each value's minimum, maximum and last hour (in the monitor's memory), and its chart in the window |
@@ -158,6 +161,10 @@ beside the exe; the program in this repo's `dist\` reads the one of the repo.
   follow" (a 3-pin fan on PWM – DC in the BIOS) or "does not turn". Then the header is as set again.
 - **A pump** (`pumps` in `settings.json`): controlled it never runs below 60 %, "Check" leaves it out, and 0 rpm three times in a row
   after it turned is said in red (a message only with “Show a window when a pump stops”).
+- **"Expected" for the day and the month** (`forecast.rs`): what is used so far + what days of this kind (weekday or weekend) usually used in
+  the hours still to come + for the month a usual day of its kind for each day left. "Usual": the last 8 weeks, averaged without the highest
+  and the lowest tenth. From 3 finished days of a kind on; until then the average of the finished days and the month at the same pace. With a
+  smart plug only days it measured completely. The texts in the tab say which of the two ways it is.
 - **The forecast of an SSD's life** (`drive_log.rs`): wear per GB written so far × GB a day lately, from 3 days on.
 - **The memory's rated speed** (`panels.rs`): from the part number of G.Skill, Corsair, Kingston, Crucial Ballistix, TeamGroup and ADATA.
 - **Too hot**: from the red limit of CPU or GPU on the status is red and says so, with or without the numbers in the taskbar. The Toolbox
@@ -205,5 +212,3 @@ What to try by hand after a change to it. ✓ tried by hand, ◐ so far only by 
 
 - **NVML again after a driver update**: it is opened once per connection to the bridge; if the update makes it fail, the GPU
   temperature stays "–" until a restart. After a few errors in a row: open it again, and read through LHM until then.
-- **A better "expected" for the day and the month**: from how the days went before – weekdays against weekends, what a morning or an
-  evening usually uses – instead of the average of the finished days.
