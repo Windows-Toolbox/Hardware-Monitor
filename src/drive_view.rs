@@ -280,7 +280,8 @@ impl DriveView {
             ui.add_space(2.0);
         }
 
-        // The drives.
+        // The drives, by the names given in the tab "Hardware data" where there are some.
+        let title = |d: &Drive| format!("{}  {}", d.number, state.names.of(&d.model));
         let font = FontId::proportional(13.0);
         for d in &drives {
             let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), ROW), Sense::click());
@@ -294,7 +295,7 @@ impl DriveView {
             let y = rect.center().y;
             let right = rect.max.x - 6.0;
             let text = ui.visuals().text_color();
-            painter.text(egui::pos2(rect.min.x + 6.0, y), Align2::LEFT_CENTER, format!("{}  {}", d.number, d.model), font.clone(), text);
+            painter.text(egui::pos2(rect.min.x + 6.0, y), Align2::LEFT_CENTER, title(d), font.clone(), text);
             painter.text(egui::pos2(right, y), Align2::RIGHT_CENTER, format!("{} h", grouped(d.hours)), font.clone(), text);
             if let Some(life) = d.life {
                 painter.text(egui::pos2(right - 85.0, y), Align2::RIGHT_CENTER, format!("{} %", num(life, 0)), font.clone(), text);
@@ -303,7 +304,7 @@ impl DriveView {
             painter.text(egui::pos2(right - 145.0, y), Align2::RIGHT_CENTER, &temp, font.clone(), status_color(ui, temp_status(d)));
             painter.text(egui::pos2(right - 290.0, y), Align2::LEFT_CENTER, format!("●  {}", status_word(&d.status)), font.clone(), status_color(ui, &d.status));
             let words = [Some(status_word(&d.status)), Some(temp), d.life.map(|l| format!("{} %", num(l, 0))), Some(format!("{} h", grouped(d.hours)))];
-            says(ui, &resp, selected, &format!("{}  {}", d.number, d.model), &words.into_iter().flatten().collect::<Vec<_>>().join(", "));
+            says(ui, &resp, selected, &title(d), &words.into_iter().flatten().collect::<Vec<_>>().join(", "));
             if resp.hovered() {
                 out.footer = Some(t!("health.list.help"));
             }
@@ -376,7 +377,7 @@ impl DriveView {
                     out.footer = Some(t!("health.copy.help"));
                 }
                 if b.clicked() {
-                    let mut lines = vec![format!("{}  {}", d.number, d.model)];
+                    let mut lines = vec![title(d)];
                     for (name, value, _) in &fields {
                         lines.push(format!("  {}: {}", t!(&format!("health.field.{name}")), value.trim_start_matches(['●', ' '])));
                     }
@@ -389,7 +390,7 @@ impl DriveView {
                         let values = if d.nvme { [String::new(), String::new(), String::new()] } else { [a.current.to_string(), a.worst.to_string(), a.threshold.to_string()] };
                         lines.push(format!("{:02X}\t{}\t{}\t{:012X}", a.id, a.name, values.join("\t"), a.raw));
                     }
-                    out.copy = Some((lines.join("\n") + "\n", t!("health.copied", model = d.model)));
+                    out.copy = Some((lines.join("\n") + "\n", t!("health.copied", model = state.names.of(&d.model))));
                 }
             });
         });

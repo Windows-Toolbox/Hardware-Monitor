@@ -1,6 +1,6 @@
 //! The drives' wear, one entry a day: how much was written and how much life is left. From it the Drives tab
 //! forecasts how long an SSD lasts at the rate it is written now. A few bytes a day, written once a day
-//! (`hardware_monitor_drives.json` in `data\`) – the drive itself is read anyway (its SMART data, ~16 ms).
+//! (`drive_wear_per_day.json` in `data\`) – the drive itself is read anyway (its SMART data, ~16 ms).
 //!
 //! The forecast: the wear so far per GB written (life used ÷ GB written, from the drive's whole life) times the GB
 //! written a day lately (the log's last `RATE_DAYS` days). It needs entries over `MIN_DAYS` days, and some wear:
@@ -15,7 +15,6 @@ use serde_json::json;
 use crate::drive_view::Drive;
 use crate::energy::LogFile;
 
-pub const FILE: &str = "hardware_monitor_drives.json";
 const VERSION: u64 = 1;
 /// Days kept per drive – more than a year.
 const KEEP: usize = 400;

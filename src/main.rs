@@ -10,12 +10,14 @@
 //! registers a task that starts it without a prompt. Everything else runs as the user.
 //!
 //! The settings, fan curves and the window's place are in `data\settings.json` (the kit's file); the power logs in
-//! `data\hardware_monitor_energy.json` and `data\hardware_monitor_plug.json`.
+//! `data\power_per_hour_estimated.json` and `data\power_per_hour_smart_plug.json` (`data_files.rs`).
 #![windows_subsystem = "windows"]
 
 mod bridge;
 mod chart;
 mod content;
+mod data_files;
+mod device_names;
 mod drive_log;
 mod drive_view;
 mod energy;
@@ -101,6 +103,8 @@ pub struct Settings {
     pub fan_control: Map<String, Value>,
     /// Names given to the motherboard's fan headers there (control id → name) – LHM only knows "Fan #2".
     pub fan_names: BTreeMap<String, String>,
+    /// Names given to devices in the detail window's tab "Hardware data", by the device's key (`device_names.rs`).
+    pub device_names: device_names::DeviceNames,
     /// The headers marked as CPU fans there – listed under "CPU".
     pub cpu_fans: Vec<String>,
     /// The headers marked as pumps there: never below `fans::PUMP_MIN`, not checked, an alarm when they stop.
@@ -153,6 +157,7 @@ impl Default for Settings {
             plug_name: String::new(),
             fan_control: Map::new(),
             fan_names: BTreeMap::new(),
+            device_names: Default::default(),
             cpu_fans: vec![],
             pumps: vec![],
             pump_alarm: false,
@@ -286,6 +291,8 @@ struct Monitor {
     fan_checks: Vec<String>,
     /// The names of pumps that stopped (0 rpm after turning) – for the status, the tray and the page.
     pumps_stopped: Vec<String>,
+    /// Where the logs lie (`data_files.rs`).
+    files: data_files::Files,
     /// "Delete all saved data" while the monitor runs – it holds the logs and deletes them.
     energy_delete_asked: bool,
     /// The detail window's connection, while one is open (`link.rs`).
@@ -313,6 +320,7 @@ impl Monitor {
             fan_boosts: vec![],
             fan_checks: vec![],
             pumps_stopped: vec![],
+            files: data_files::Files::new(&app::data_dir()),
             energy_delete_asked: false,
             window: None,
             window_want: link::Want::default(),
@@ -659,12 +667,7 @@ impl Program for Monitor {
 
 /// The power logs on the disk – while no session holds them in memory.
 fn delete_logs() -> bool {
-    let mut ok = true;
-    for name in [monitor::ENERGY_FILE, monitor::PLUG_FILE, monitor::MINUTES_FILE] {
-        let file = app::data_dir().join(name);
-        ok &= !file.exists() || std::fs::remove_file(&file).is_ok();
-    }
-    ok
+    data_files::delete_power_logs(&app::data_dir())
 }
 
 /// "Delete all saved data" while the monitor is started but reads nothing (not set up, or waiting after an error).
@@ -790,6 +793,9 @@ fn window_said(rt: &Runtime<Monitor>, msg: link::ToMonitor) {
                 s.fan_names.insert(id, name);
             }
         }),
+        link::ToMonitor::DeviceName { key, name, original, twin } => rt.update(|s| {
+            device_names::set(&mut s.device_names, &key, device_names::DeviceName { name, original, twin });
+        }),
         link::ToMonitor::CpuFan { id, on } => rt.update(|s| {
             s.cpu_fans.retain(|f| *f != id);
             if on {
@@ -835,6 +841,9 @@ fn check_bridge(rt: &Runtime<Monitor>) {
 
 fn work(rt: Runtime<Monitor>) {
     take_over_old_file(&rt);
+    // Before anything reads the logs. Not in the window's process: it reads none of them.
+    let files = data_files::Files::take_over(&app::data_dir());
+    rt.with(|p, _| p.files = files);
     check_bridge(&rt);
     {
         let rt = rt.clone();
@@ -916,6 +925,20 @@ mod tests {
         let old = r#"{"icon_interval": 5.0, "privacy_mode": true, "rust_version": true, "_toolbox": {"language": "de"}}"#;
         let s: Settings = serde_json::from_str(old).unwrap();
         assert_eq!((s.icon_interval, s.privacy_mode, s.fan_control.len(), s.window.as_str()), (5.0, true, 0, ""));
+    }
+
+    /// The settings of 2.0.0 have no names of devices, and they come back from the file as they were given.
+    #[test]
+    fn names_of_devices_are_remembered() {
+        let mut s: Settings = serde_json::from_str(r#"{"icon_interval": 5.0, "fan_names": {"a": "Back"}}"#).unwrap();
+        assert!(s.device_names.is_empty());
+        let name = |name: &str| device_names::DeviceName { name: name.into(), original: "USB device (MSI)".into(), twin: false };
+        device_names::set(&mut s.device_names, "usb|0DB0:0076", name(" Lights "));
+        let again: Settings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        assert_eq!((&again, &again.device_names["usb|0DB0:0076"]), (&s, &name("Lights")));
+        // One entry that lacks a part does not cost the whole file.
+        let odd: Settings = serde_json::from_str(r#"{"icon_interval": 5.0, "device_names": {"k": {"name": "X"}}}"#).unwrap();
+        assert_eq!((odd.icon_interval, odd.device_names["k"].name.as_str()), (5.0, "X"));
     }
 
     #[test]

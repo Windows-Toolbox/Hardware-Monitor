@@ -9,12 +9,12 @@
 //! – for everything on that plug (the whole desk), which is logged on its own.
 //!
 //! The estimate's log: every measurement adds watts × seconds to the hour it falls into, and the same for CPU +
-//! GPU alone (what their sensors measure) – `data\hardware_monitor_energy.json`:
+//! GPU alone (what their sensors measure) – `data\power_per_hour_estimated.json`:
 //! {"version": 2, "hours": {"2026-11-06T14": [Wh, measured seconds, of the Wh: CPU + GPU], …}}.
 //!
 //! The Power tab stacks per hour (`bars`): CPU + GPU (measured), the rest the plug measured, and where the plug did
 //! not measure (or there is none) the rest of the PC as estimated.
-//! The plug's log, `data\hardware_monitor_plug.json`, is made from the plug's own counter (kWh since it was set
+//! The plug's log, `data\power_per_hour_smart_plug.json`, is made from the plug's own counter (kWh since it was set
 //! up): the difference between two readings is exact, whatever happened in between – while the monitor did not run,
 //! the plug counted on, and that time's energy is spread evenly over its hours.
 
@@ -221,7 +221,7 @@ pub fn minute_key(t: SystemTime) -> String {
 
 /// The last hour per minute – for the Power tab's view "60 minutes". Like the two logs: the estimate with CPU + GPU,
 /// and the plug – here from its power right now (its counter counts whole Wh, too coarse for a minute). Saved once a
-/// minute to `data\hardware_monitor_minutes.json` ({"version": 2, "estimate": {…}, "plug": {…}}, keys
+/// minute to `data\power_last_60_minutes.json` ({"version": 2, "estimate": {…}, "plug": {…}}, keys
 /// "YYYY-MM-DDTHH:MM"), so that a restart of the monitor keeps the hour; minutes it did not run stay empty.
 #[derive(Default)]
 pub struct MinuteLog {
@@ -768,12 +768,12 @@ mod tests {
     #[test]
     fn a_broken_file_is_put_aside_not_overwritten() {
         let dir = temp("broken");
-        let file = dir.join("hardware_monitor_energy.json");
+        let file = dir.join("power_per_hour_estimated.json");
         std::fs::write(&file, "").unwrap();
         let mut log = EnergyLog::load(file.clone());
         assert!(log.hours.is_empty());
         let aside: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
-        assert!(aside.len() == 1 && aside[0].starts_with("hardware_monitor_energy.broken-"), "{aside:?}");
+        assert!(aside.len() == 1 && aside[0].starts_with("power_per_hour_estimated.broken-"), "{aside:?}");
         // The next save writes a new log beside it.
         log.add(100.0, 50.0, Instant::now(), SystemTime::now());
         log.add(100.0, 50.0, Instant::now() + Duration::from_secs(10), SystemTime::now());
@@ -798,7 +798,7 @@ mod tests {
     #[test]
     fn a_log_locked_for_a_moment_is_read_all_the_same() {
         let dir = temp("locked");
-        let file = dir.join("hardware_monitor_energy.json");
+        let file = dir.join("power_per_hour_estimated.json");
         std::fs::write(&file, ONE_HOUR).unwrap();
         let held = lock(&file);
         let release = std::thread::spawn(move || {
@@ -815,7 +815,7 @@ mod tests {
     #[test]
     fn a_log_that_stays_locked_is_never_overwritten() {
         let dir = temp("locked-long");
-        let file = dir.join("hardware_monitor_energy.json");
+        let file = dir.join("power_per_hour_estimated.json");
         std::fs::write(&file, ONE_HOUR).unwrap();
         let held = lock(&file);
         let mut log = EnergyLog::load(file.clone());
@@ -845,7 +845,7 @@ mod tests {
     #[test]
     fn the_log_is_read_and_written_alike() {
         let dir = temp("log");
-        let file = dir.join("hardware_monitor_energy.json");
+        let file = dir.join("power_per_hour_estimated.json");
         // Version 1 (no CPU + GPU) is discarded.
         std::fs::write(&file, r#"{"version":1,"hours":{"2026-11-06T14":[12.5,3600.0]}}"#).unwrap();
         assert!(EnergyLog::load(file.clone()).hours.is_empty());
@@ -872,7 +872,7 @@ mod tests {
     #[test]
     fn the_plug_counter_is_spread_over_its_hours() {
         let dir = temp("plug");
-        let file = dir.join("hardware_monitor_plug.json");
+        let file = dir.join("power_per_hour_smart_plug.json");
         let mut log = PlugLog::load(file.clone());
         // A full hour boundary, then 3 h of absence: 0.3 kWh counted meanwhile.
         let base = UNIX_EPOCH + Duration::from_secs(1_790_000_000 / 3600 * 3600 + 1800);
@@ -980,7 +980,7 @@ mod tests {
     #[test]
     fn the_minutes_outlast_a_restart() {
         let dir = temp("minutes");
-        let file = dir.join("hardware_monitor_minutes.json");
+        let file = dir.join("power_last_60_minutes.json");
         let mut log = MinuteLog::load(file.clone());
         let (t0, at) = (Instant::now(), SystemTime::now());
         log.add(240.0, 100.0, Some(300.0), t0, at);

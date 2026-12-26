@@ -124,8 +124,8 @@
     "en": "Power consumption"
   },
   "page.power.text": {
-    "de": "Rechnet zusammen, wie viel Energie der ganze PC braucht und was sie kostet. Geschätzt: CPU und Grafikkarte werden gemessen, dazu ein fester Wert für den Rest des PCs, geteilt durch den Wirkungsgrad des Netzteils. Gezählt wird nur, solange der Monitor läuft. Gespeichert in data\\hardware_monitor_energy.json.",
-    "en": "Adds up how much energy the whole PC uses and what it costs. Estimated: CPU and graphics card are measured, plus a fixed value for the rest of the PC, divided by the efficiency of the power supply. Counted only while the monitor runs. Saved in data\\hardware_monitor_energy.json."
+    "de": "Rechnet zusammen, wie viel Energie der ganze PC braucht und was sie kostet. Geschätzt: CPU und Grafikkarte werden gemessen, dazu ein fester Wert für den Rest des PCs, geteilt durch den Wirkungsgrad des Netzteils. Gezählt wird nur, solange der Monitor läuft. Gespeichert in data\\power_per_hour_estimated.json.",
+    "en": "Adds up how much energy the whole PC uses and what it costs. Estimated: CPU and graphics card are measured, plus a fixed value for the rest of the PC, divided by the efficiency of the power supply. Counted only while the monitor runs. Saved in data\\power_per_hour_estimated.json."
   },
   "page.power.switch": {
     "de": "Stromverbrauch aufzeichnen",
@@ -224,8 +224,8 @@
     "en": "Reset everything"
   },
   "page.reset.question": {
-    "de": "Alle Einstellungen zurücksetzen? Weg sind dann auch alle Lüfterkurven und festen Drehzahlen (jeder Lüfter läuft wieder automatisch), die Namen der Lüfter, was als Pumpe oder CPU-Lüfter markiert ist, und Größe und Platz des Detailfensters. Es bleiben: die Einrichtung, die aufgezeichneten Verbrauchsdaten und detail_window.json.",
-    "en": "Reset all settings? That also removes all fan curves and fixed speeds (every fan goes back to automatic), the names of the fans, what is marked as a pump or CPU fan, and the detail window's size and place. What stays: the setup, the logged power consumption data and detail_window.json."
+    "de": "Alle Einstellungen zurücksetzen? Weg sind dann auch alle Lüfterkurven und festen Drehzahlen (jeder Lüfter läuft wieder automatisch), die Namen der Lüfter und Geräte, was als Pumpe oder CPU-Lüfter markiert ist, und Größe und Platz des Detailfensters. Es bleiben: die Einrichtung, die aufgezeichneten Verbrauchsdaten und detail_window.json.",
+    "en": "Reset all settings? That also removes all fan curves and fixed speeds (every fan goes back to automatic), the names of the fans and devices, what is marked as a pump or CPU fan, and the detail window's size and place. What stays: the setup, the logged power consumption data and detail_window.json."
   },
   "message.starting": {
     "de": "Wird gestartet …",
@@ -1995,6 +1995,38 @@
     "de": "Alle Hardwaredaten kopiert",
     "en": "Copied all hardware data"
   },
+  "hw.rename": {
+    "de": "Umbenennen",
+    "en": "Rename"
+  },
+  "hw.rename.menu": {
+    "de": "Umbenennen …",
+    "en": "Rename…"
+  },
+  "hw.rename.key": {
+    "de": "F2 zum Umbenennen",
+    "en": "F2 to rename"
+  },
+  "hw.rename.hint": {
+    "de": "Eigener Name: der Stift, F2 oder Rechtsklick.",
+    "en": "A name of your own: the pencil, F2 or a right click."
+  },
+  "hw.rename.pencil": {
+    "de": "Diesem Gerät einen eigenen Namen geben (F2). Er wird gespeichert.",
+    "en": "Give this device a name of your own (F2). It is remembered."
+  },
+  "hw.rename.field": {
+    "de": "Eigener Name für „{name}“",
+    "en": "Your name for “{name}”"
+  },
+  "hw.rename.help": {
+    "de": "Ein eigener Name für dieses Gerät: Eingabe speichert, Esc bricht ab. Leer = wieder „{name}“.",
+    "en": "A name of your own for this device: Enter saves, Esc cancels. Empty = “{name}” again."
+  },
+  "hw.rename.several": {
+    "de": "Das sind {n} gleiche Geräte – unter „Details“ kann jedes einen eigenen Namen bekommen.",
+    "en": "These are {n} equal devices – under “Details” each can get a name of its own."
+  },
   "hw.not_read_yet": {
     "de": "Die Hardwaredaten werden noch gelesen – gleich noch einmal versuchen.",
     "en": "The hardware data is still being read – try again in a moment."
@@ -2042,6 +2074,10 @@
   "hw.category.usb_devices": {
     "de": "USB-Geräte",
     "en": "USB devices"
+  },
+  "hw.field.original_name": {
+    "de": "Originalname",
+    "en": "Original name"
   },
   "hw.field.manufacturer": {
     "de": "Hersteller",
@@ -2174,6 +2210,10 @@
   "hw.field.mac_address": {
     "de": "MAC-Adresse",
     "en": "MAC address"
+  },
+  "hw.explain.original_name": {
+    "de": "So nennt Windows das Gerät. Der Name in der Überschrift ist dein eigener.",
+    "en": "What Windows calls the device. The name in the heading is your own."
   },
   "hw.explain.vendor_id": {
     "de": "Kennung des Chip-Herstellers (Vendor ID), z. B. 10DE = Nvidia. Weltweit eindeutig vergeben.",

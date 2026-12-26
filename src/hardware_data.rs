@@ -21,6 +21,7 @@ use regex::Regex;
 use serde_json::{Map, Value};
 
 use crate::content::Level;
+use crate::device_names::{DeviceNames, with_original};
 use crate::energy::{fmt_date, num};
 use crate::nvml::{Facts, pcie_gen};
 use crate::probe::{Connection, Link};
@@ -28,7 +29,17 @@ use crate::probe::{Connection, Link};
 /// One device: its name and its fields (field id, value).
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Device {
+    /// What Windows calls it – `shown_name` is the text to show.
     pub name: String,
+    /// Which device it is, the same at every start and in every place of the list: the name the user gives it belongs to
+    /// this (`device_names.rs`). It begins with the category; "" = it cannot be given one. May hold a serial number: never
+    /// shown, copied or logged.
+    pub key: String,
+    /// The user's name for it, or "" (`with_names`).
+    pub given: String,
+    /// What stands in brackets behind a given name, if not the whole `name`: only the maker of a USB device Windows has no
+    /// name for ("USB device (MSI)" → "MSI"), "" if not even that is known.
+    pub behind: Option<String>,
     pub fields: Vec<(String, String)>,
     /// The short addition behind the name in the overview and its copy (" · 16 GB · PCIe 4.0 x8"), or "".
     pub extra: String,
@@ -42,6 +53,15 @@ pub struct Device {
 impl Device {
     fn new(name: String, fields: Vec<(String, String)>) -> Device {
         Device { name, fields, ..Default::default() }
+    }
+
+    fn with_key(self, key: String) -> Device {
+        Device { key, ..self }
+    }
+
+    /// "Backup drive (Samsung SSD 990 PRO)", or what Windows calls it.
+    pub fn shown_name(&self) -> String {
+        if self.given.is_empty() { self.name.clone() } else { with_original(&self.given, self.behind.as_ref().unwrap_or(&self.name)) }
     }
 
     /// The colour of a field's value, if it has one.
@@ -293,8 +313,10 @@ fn processors(rows: &[Row]) -> Vec<Device> {
             });
             let l3 = int(get(p, "L3CacheSize")).filter(|v| *v > 0);
             let clock = int(get(p, "MaxClockSpeed")).filter(|v| *v > 0);
+            let name = clean(get(p, "Name"));
+            let key = format!("processor|{}", name.as_deref().unwrap_or_default());
             Device::new(
-                clean(get(p, "Name")).unwrap_or_else(|| t!("hw.name.processor")),
+                name.unwrap_or_else(|| t!("hw.name.processor")),
                 fields(vec![
                     ("manufacturer", vendor),
                     ("cores_threads", Some(format!("{} / {}", get(p, "NumberOfCores"), get(p, "NumberOfLogicalProcessors")))),
@@ -304,6 +326,7 @@ fn processors(rows: &[Row]) -> Vec<Device> {
                     ("processor_id", clean(get(p, "ProcessorId"))),
                 ]),
             )
+            .with_key(key)
         })
         .collect()
 }
@@ -342,7 +365,7 @@ fn graphics_cards(rows: &[Row], gpus: &[Value], probes: &Probes) -> Vec<Device> 
             });
             let mut f = prepend(vec![("kind", kind)], pci_fields(pnp));
             f.extend(fields(vec![("driver_version", clean(get(g, "DriverVersion"))), ("driver_date", wmi_date(get(g, "DriverDate")))]));
-            let mut d = Device::new(clean(get(g, "Name")).unwrap_or_else(|| t!("hw.name.graphics_card")), f);
+            let mut d = Device::new(clean(get(g, "Name")).unwrap_or_else(|| t!("hw.name.graphics_card")), f).with_key(format!("graphics_card|{upper}"));
             // The Nvidia driver for its card (it knows the link now and what card and slot can do together; how many
             // lanes the card itself has, Windows knows), Windows for the others: it knows only what the card can do,
             // not the slot – a slower slot is then not noticed. Its "now" is left out: it may drop when the card idles.
@@ -380,7 +403,8 @@ fn motherboards(boards: &[Row], bios: &[Row], today: &str) -> Vec<Device> {
                 list.push(("bios_date", wmi_date(get(x, "ReleaseDate"))));
             }
             let name = [vendor, model].into_iter().flatten().collect::<Vec<_>>().join(" ");
-            let mut d = Device::new(if name.is_empty() { t!("hw.name.motherboard") } else { name }, fields(list));
+            let key = format!("motherboard|{name}");
+            let mut d = Device::new(if name.is_empty() { t!("hw.name.motherboard") } else { name }, fields(list)).with_key(key);
             if let Some(x) = bios.first() {
                 if let Some(months) = months_since(get(x, "ReleaseDate"), today) {
                     let level = if months >= 12 { Level::Warn } else { Level::Good };
@@ -429,7 +453,8 @@ fn memory_modules(rows: &[Row]) -> Vec<Device> {
             continue;
         }
         let slot = [clean(get(r, "BankLabel")), clean(get(r, "DeviceLocator"))].into_iter().flatten().collect::<Vec<_>>().join(" / ");
-        devices.push(Device::new(
+        let key = format!("memory|{slot}|{}|{}", part.as_deref().unwrap_or_default(), clean(get(r, "SerialNumber")).unwrap_or_default());
+        let module = Device::new(
             if name.is_empty() { t!("hw.name.memory_module") } else { name },
             fields(vec![
                 ("manufacturer", vendor),
@@ -442,9 +467,11 @@ fn memory_modules(rows: &[Row]) -> Vec<Device> {
                 ("slot", Some(slot)),
                 ("serial_number", clean(get(r, "SerialNumber"))),
             ]),
-        ));
+        );
+        devices.push(module.with_key(key));
     }
     for (name, vendor, part, size, kind, speed, channels) in soldered.into_iter().rev() {
+        let key = format!("memory|soldered|{name}");
         devices.insert(
             0,
             Device::new(
@@ -458,7 +485,8 @@ fn memory_modules(rows: &[Row]) -> Vec<Device> {
                     ("form_factor", Some(t!("hw.value.soldered"))),
                     ("channels", Some(channels.to_string())),
                 ]),
-            ),
+            )
+            .with_key(key),
         );
     }
     // The whole memory first: its size, and the speed against what the modules are made for.
@@ -474,7 +502,7 @@ fn memory_modules(rows: &[Row]) -> Vec<Device> {
             levels.push(("speed_now".to_string(), sp.level()));
             line += &format!(" · {}", sp.line());
         }
-        devices.insert(0, Device { name: t!("hw.name.memory_total"), fields: f, extra: line, levels, summary: true });
+        devices.insert(0, Device { name: t!("hw.name.memory_total"), fields: f, extra: line, levels, summary: true, ..Default::default() });
     }
     devices
 }
@@ -624,8 +652,12 @@ fn bits(speed: u64) -> String {
 fn drives(rows: &[Row], probes: &Probes) -> Vec<Device> {
     let mut rows: Vec<&Row> = rows.iter().collect();
     rows.sort_by_key(|d| int(get(d, "DeviceId")).unwrap_or(0));
+    // By serial number – else by the disk's number: without one, or with one that several share (cheap USB cases).
+    let by_serial = |d: &Row| clean(get(d, "SerialNumber")).map(|s| format!("drives|{}|{s}", get(d, "FriendlyName").trim()));
+    let serials: Vec<Option<String>> = rows.iter().map(|d| by_serial(d)).collect();
     rows.into_iter()
         .map(|d| {
+            let key = by_serial(d).filter(|k| serials.iter().flatten().filter(|s| *s == k).count() == 1).unwrap_or_else(|| format!("drives|{}|number {}", get(d, "FriendlyName").trim(), get(d, "DeviceId")));
             let size = get(d, "Size").parse::<f64>().ok().filter(|s| *s > 0.0);
             let mut device = Device::new(
                 clean(get(d, "FriendlyName")).unwrap_or_else(|| t!("hw.name.drive")),
@@ -637,7 +669,8 @@ fn drives(rows: &[Row], probes: &Probes) -> Vec<Device> {
                     ("firmware", clean(get(d, "FirmwareVersion"))),
                     ("disk_number", Some(get(d, "DeviceId").to_string())),
                 ]),
-            );
+            )
+            .with_key(key);
             // The link: NVMe through PCIe, SATA in Gb/s.
             let number = int(get(d, "DeviceId")).and_then(|n| u32::try_from(n).ok());
             match int(get(d, "BusType")) {
@@ -680,7 +713,7 @@ fn network_adapters(rows: &[Row], kinds: &[Row], connections: &HashMap<String, C
             }
             let mut f = prepend(vec![("kind", kinds.get(&upper).cloned().flatten())], id_fields(pnp));
             f.extend(fields(vec![("mac_address", clean(get(n, "MACAddress")))]));
-            let mut d = Device::new(clean(get(n, "Name")).unwrap_or_else(|| t!("hw.name.network_adapter")), f);
+            let mut d = Device::new(clean(get(n, "Name")).unwrap_or_else(|| t!("hw.name.network_adapter")), f).with_key(format!("network|{upper}"));
             if let Some(c) = connections.get(get(n, "Name").trim()) {
                 let text = if c.connected && c.speed > 0 {
                     t!("hw.value.connected_at", speed = bits(c.speed))
@@ -715,7 +748,7 @@ fn audio_devices(rows: &[Row]) -> Vec<Device> {
             {
                 name = format!("Realtek ALC{}", &m[1]);
             }
-            Some(Device::new(name, pci_fields(pnp)))
+            Some(Device::new(name, pci_fields(pnp)).with_key(format!("audio|{upper}")))
         })
         .collect()
 }
@@ -753,6 +786,8 @@ fn usb_devices(rows: &[Row]) -> Vec<Device> {
                 (None, Some(v)) => format!("{} ({v})", t!("hw.name.usb_device")),
                 (None, None) => t!("hw.name.usb_device"),
             };
+            let behind = names.is_empty().then(|| vendor.clone().unwrap_or_default());
+            let key = format!("usb|{vid}:{pid}");
             let vendor_id = if lookup(&USB_VENDORS, &vid).is_some() {
                 with_name(&vid, &USB_VENDORS)
             } else if let Some(v) = &vendor {
@@ -760,7 +795,8 @@ fn usb_devices(rows: &[Row]) -> Vec<Device> {
             } else {
                 vid.clone()
             };
-            Device::new(name, fields(vec![("vendor_id", Some(vendor_id)), ("product_id", Some(pid.clone())), ("serial_number", serial), ("hardware_id", Some(format!("USB\\VID_{vid}&PID_{pid}")))]))
+            let device = Device::new(name, fields(vec![("vendor_id", Some(vendor_id)), ("product_id", Some(pid.clone())), ("serial_number", serial), ("hardware_id", Some(format!("USB\\VID_{vid}&PID_{pid}")))]));
+            Device { behind, ..device }.with_key(key)
         })
         .collect();
     devices.sort_by_key(|d| d.name.to_lowercase());
@@ -791,7 +827,29 @@ pub fn parse_with(v: &Value, probes: &Probes) -> Data {
         ("audio", audio_devices(&rows("sound"))),
         ("usb_devices", usb_devices(&rows("usb"))),
     ];
-    categories.into_iter().filter(|(_, d)| !d.is_empty()).map(|(c, d)| (c.to_string(), d)).collect()
+    categories.into_iter().filter(|(_, d)| !d.is_empty()).map(|(c, d)| (c.to_string(), only_own_keys(d))).collect()
+}
+
+/// A key two devices share (two equal processors, modules without a serial number in slots of the same name) would give
+/// both the name meant for one: neither can be given one.
+fn only_own_keys(mut devices: Vec<Device>) -> Vec<Device> {
+    let keys: Vec<String> = devices.iter().map(|d| d.key.clone()).collect();
+    for d in devices.iter_mut().filter(|d| keys.iter().filter(|k| **k == d.key).count() > 1) {
+        d.key.clear();
+    }
+    devices
+}
+
+/// The names the user gave, and what Windows calls such a device as its first field. Like the health they can change, so they
+/// are added each time the tab is drawn.
+pub fn with_names(mut data: Data, names: &DeviceNames) -> Data {
+    for d in data.iter_mut().flat_map(|(_, devices)| devices) {
+        if let Some(n) = names.get(&d.key).filter(|_| !d.key.is_empty()) {
+            d.given = n.name.clone();
+            d.fields.insert(0, ("original_name".into(), d.name.clone()));
+        }
+    }
+    data
 }
 
 /// Windows answers in a second or two; this long means that it hangs.
@@ -894,7 +952,7 @@ pub fn as_text(category: &str, devices: &[Device], private: bool) -> String {
     let blocks: Vec<String> = devices
         .iter()
         .map(|d| {
-            let mut lines = vec![d.name.clone()];
+            let mut lines = vec![d.shown_name()];
             lines.extend(d.fields.iter().map(|(f, v)| format!("  {}: {}", field_name(f), shown(f, v, private))));
             lines.join("\n")
         })
@@ -912,16 +970,22 @@ pub fn all_as_text(hw: &HardwareData, private: bool) -> String {
 /// The device names of a category with their short additions – identical devices combined ("2× G.Skill …"); the
 /// line of the whole category ("48 GB DDR4 · running at 3200 MT/s") at the end.
 pub fn model_names(devices: &[Device]) -> Vec<String> {
-    let mut names: Vec<(String, usize)> = vec![];
+    model_lines(devices).into_iter().map(|(line, _)| line).collect()
+}
+
+/// `model_names`, each with the devices it stands for (none for the line of the whole category). One the user gave a name
+/// has a line of its own.
+pub fn model_lines(devices: &[Device]) -> Vec<(String, Vec<&Device>)> {
+    let mut names: Vec<(String, Vec<&Device>)> = vec![];
     for d in devices.iter().filter(|d| !d.summary) {
-        let name = format!("{}{}", d.name, d.extra);
-        match names.iter_mut().find(|(n, _)| *n == name) {
-            Some(e) => e.1 += 1,
-            None => names.push((name, 1)),
+        let name = format!("{}{}", d.shown_name(), d.extra);
+        match names.iter_mut().find(|(n, same)| *n == name && d.given.is_empty() && same[0].given.is_empty()) {
+            Some(e) => e.1.push(d),
+            None => names.push((name, vec![d])),
         }
     }
-    let mut out: Vec<String> = names.into_iter().map(|(n, c)| if c > 1 { format!("{c}× {n}") } else { n }).collect();
-    out.extend(devices.iter().filter(|d| d.summary && !d.extra.is_empty()).map(|d| d.extra.clone()));
+    let mut out: Vec<(String, Vec<&Device>)> = names.into_iter().map(|(n, same)| (if same.len() > 1 { format!("{}× {n}", same.len()) } else { n }, same)).collect();
+    out.extend(devices.iter().filter(|d| d.summary && !d.extra.is_empty()).map(|d| (d.extra.clone(), vec![])));
     out
 }
 
@@ -1077,6 +1141,68 @@ mod tests {
         assert_eq!(months_since("20251001000000.000000+000", "2026-12-20"), Some(14));
         assert_eq!(age(14), "1 year and 2 months");
         assert_eq!((age(0), age(1), age(12), age(25)), ("less than a month".into(), "1 month".into(), "1 year".into(), "2 years and 1 month".into()));
+    }
+
+    /// The keys: each device its own, the same wherever it stands in the list, and made of what does not change.
+    #[test]
+    fn a_device_is_known_again() {
+        kit::texts!();
+        kit::i18n::set_language("en");
+        let v = |disks: Value, usb: Value| {
+            json!({"wmi": {
+                "processor": [{"Name": "CPU X"}],
+                "video": [{"Name": "Card", "PNPDeviceID": r"PCI\VEN_10DE&DEV_2805\4&1"}, {"Name": "Card", "PNPDeviceID": r"PCI\VEN_10DE&DEV_2805\4&2"}],
+                "board": [{"Manufacturer": "Maker", "Product": "Board"}],
+                "memory": [{"PartNumber": "P", "BankLabel": "A", "DeviceLocator": "0", "SerialNumber": "S1"}, {"PartNumber": "P", "BankLabel": "A", "DeviceLocator": "1", "SerialNumber": "S2"}, {"PartNumber": "Q", "BankLabel": "B"}, {"PartNumber": "Q", "BankLabel": "B"}],
+                "disks": disks, "usb": usb,
+                "network": [{"Name": "Net", "PNPDeviceID": r"PCI\ven_8086&dev_2725\6&2"}],
+                "sound": [{"Name": "Sound", "PNPDeviceID": r"HDAUDIO\FUNC_01&VEN_10EC&DEV_0897\5&2"}],
+            }})
+        };
+        let disk = |number: &str, serial: &str| json!({"DeviceId": number, "FriendlyName": "SSD", "SerialNumber": serial});
+        let (a, b) = (json!({"Name": "USB Composite Device", "PNPDeviceID": r"USB\VID_0DB0&PID_0076\1"}), json!({"Name": "Receiver", "PNPDeviceID": r"USB\VID_046D&PID_C539\2"}));
+        let keys = |v: &Value| -> BTreeMap<String, Vec<String>> { parse(v).into_iter().map(|(c, d)| (c, d.into_iter().filter(|d| !d.summary).map(|d| d.key).collect())).collect() };
+        let one = keys(&v(json!([disk("0", "S1"), disk("1", "S2")]), json!([a, b])));
+        assert_eq!(one["processor"], ["processor|CPU X"]);
+        assert_eq!(one["graphics_card"], [r"graphics_card|PCI\VEN_10DE&DEV_2805\4&1", r"graphics_card|PCI\VEN_10DE&DEV_2805\4&2"]);
+        assert_eq!(one["motherboard"], ["motherboard|Maker Board"]);
+        assert_eq!(one["memory"], ["memory|A / 0|P|S1", "memory|A / 1|P|S2", "", ""], "two that cannot be told apart have none");
+        assert_eq!(one["drives"], ["drives|SSD|S1", "drives|SSD|S2"]);
+        assert_eq!(one["network"], [r"network|PCI\VEN_8086&DEV_2725\6&2"]);
+        assert_eq!(one["audio"], [r"audio|HDAUDIO\FUNC_01&VEN_10EC&DEV_0897\5&2"]);
+        assert_eq!(one["usb_devices"], ["usb|046D:C539", "usb|0DB0:0076"]);
+        // The disks have other numbers and Windows another order: the same keys.
+        let other = keys(&v(json!([disk("1", "S1"), disk("0", "S2")]), json!([b, a])));
+        assert_eq!((&other["drives"], &other["usb_devices"]), (&vec!["drives|SSD|S2".to_string(), "drives|SSD|S1".to_string()], &one["usb_devices"]));
+        // No serial number, or the same one twice: the disk's number.
+        assert_eq!(keys(&v(json!([disk("0", ""), disk("1", "X"), disk("2", "X")]), json!([])))["drives"], ["drives|SSD|number 0", "drives|SSD|number 1", "drives|SSD|number 2"]);
+    }
+
+    /// A given name stands before the original one, in the overview, the details and both copies; without names all is as before.
+    #[test]
+    fn given_names_are_shown_and_copied() {
+        kit::texts!();
+        kit::i18n::set_language("en");
+        let usb = |id: &str, name: &str| json!({"Name": name, "PNPDeviceID": format!(r"USB\VID_{id}\1&2")});
+        let v = json!({"wmi": {
+            "disks": [{"DeviceId": "0", "FriendlyName": "SSD", "SerialNumber": "SECRET1"}, {"DeviceId": "1", "FriendlyName": "SSD", "SerialNumber": "SECRET2"}, {"DeviceId": "2", "FriendlyName": "SSD", "SerialNumber": "SECRET3"}],
+            "usb": [usb("0DB0&PID_0076", "USB Input Device"), usb("FFFE&PID_0001", "USB Input Device"), usb("046D&PID_C539", "Lightspeed Receiver")],
+        }});
+        let data = parse(&v);
+        assert_eq!(model_names_as_text(&data), "Drives\n\t3× SSD\nUSB devices\n\tLightspeed Receiver\n\tUSB device\n\tUSB device (MSI)\n");
+        assert_eq!(with_names(data.clone(), &DeviceNames::new()), data);
+        let mut names = DeviceNames::new();
+        for (key, name) in [("drives|SSD|SECRET2", "Games"), ("usb|0DB0:0076", "Lights"), ("usb|FFFE:0001", "Stick"), ("usb|046D:C539", "Mouse"), ("gone", "Gone")] {
+            crate::device_names::set(&mut names, key, crate::device_names::DeviceName { name: name.into(), ..Default::default() });
+        }
+        let named = with_names(data, &names);
+        assert_eq!(model_names_as_text(&named), "Drives\n\t2× SSD\n\tGames (SSD)\nUSB devices\n\tMouse (Lightspeed Receiver)\n\tStick\n\tLights (MSI)\n");
+        let all = all_as_text(&HardwareData { data: named.clone(), computer: "PC".into(), speed: None }, true);
+        assert!(all.contains("Games (SSD)\n  Original name: SSD\n") && all.contains("Lights (MSI)\n  Original name: USB device (MSI)\n"), "{all}");
+        assert!(!all.contains("SECRET") && !all.contains("usb|"), "{all}");
+        // Two with the same name are still two devices.
+        crate::device_names::set(&mut names, "drives|SSD|SECRET1", crate::device_names::DeviceName { name: "Games".into(), ..Default::default() });
+        assert_eq!(model_names(&with_names(parse(&v), &names)[0].1), ["Games (SSD)", "Games (SSD)", "SSD"]);
     }
 
     #[test]

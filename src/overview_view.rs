@@ -110,7 +110,7 @@ impl OverviewView {
                 value(named(&cpu, "Power", &names(&["Package", "CPU Package"]))),
                 value(named(&cpu, "Clock", &names(&["Cores (Average)"]))),
             ]);
-            let name = cpu.iter().find(|h| h.parent.is_none()).map_or(String::new(), |h| h.name.clone());
+            let name = cpu.iter().find(|h| h.parent.is_none()).map_or(String::new(), |h| state.names.of(&h.name));
             tiles.push(Tile { key: "cpu", title: t!("ov.cpu", name = name), big: fmt_value("Temperature", temp.value), color: temp_color(temp.value, false), line, chip: None, sensor: temp.clone() });
         }
 
@@ -119,7 +119,7 @@ impl OverviewView {
             let card = vec![card];
             if let Some(temp) = named(&card, "Temperature", &sensors::priority(&s.gpu_sensor, &sensors::GPU_SENSORS)) {
                 let line = joined(vec![value(named(&card, "Load", &names(&["GPU Core"]))).map(|v| t!("ov.load", value = v)), value(named(&card, "Power", &names(&GPU_POWER)))]);
-                tiles.push(Tile { key: "gpu", title: t!("ov.gpu", name = card[0].name.clone()), big: fmt_value("Temperature", temp.value), color: temp_color(temp.value, true), line, chip: None, sensor: temp.clone() });
+                tiles.push(Tile { key: "gpu", title: t!("ov.gpu", name = state.names.of(&card[0].name)), big: fmt_value("Temperature", temp.value), color: temp_color(temp.value, true), line, chip: None, sensor: temp.clone() });
             }
         }
 
@@ -163,7 +163,7 @@ impl OverviewView {
                 let text = if count == d.len() { t!("ov.drives.all", n = d.len(), status = word) } else { t!("ov.drives.some", n = count, m = d.len(), status = word) };
                 (format!("●  {text}"), drive_view::status_color(ui, &worst))
             });
-            tiles.push(Tile { key: "drives", title: t!("ov.drives"), big: fmt_value("Temperature", temp.value), color: temp_color(temp.value, false), line: drive.name.clone(), chip, sensor: temp.clone() });
+            tiles.push(Tile { key: "drives", title: t!("ov.drives"), big: fmt_value("Temperature", temp.value), color: temp_color(temp.value, false), line: state.names.of(&drive.name), chip, sensor: temp.clone() });
         }
 
         // Power: measured at the plug, else the estimate.
