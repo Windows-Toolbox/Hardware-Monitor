@@ -33,9 +33,10 @@ There is no telemetry, no account and no server of ours. Your values stay on the
 
 | File | Content |
 |---|---|
-| `settings.json` | your settings, fan curves, names of fans, the place of the detail window |
-| `hardware_monitor_energy.json`, `hardware_monitor_plug.json`, `hardware_monitor_minutes.json` | the power consumption per hour and the last hour per minute, only if you log it |
-| `hardware_monitor_drives.json` | per drive (model and **serial number**) and day: what was written, and the life left |
+| `settings.json` | your settings, fan curves, names of fans, the place of the detail window; for each device you gave a name: that name, its original one and an ID of the device, which can hold its **serial number** (drives, memory, some USB adapters) |
+| `power_per_hour_estimated.json`, `power_per_hour_smart_plug.json`, `power_last_60_minutes.json` | the power consumption per hour and the last hour per minute, only if you log it |
+| `drive_wear_per_day.json` | per drive (model and **serial number**) and day: what was written, and the life left |
+| the same names with `.replaced-` and a time | such a log that an import (or an older version) replaced |
 | `log.txt`, `log.old.txt` | starts, errors (also which device or drive could not be read), names of fans, the plug's address on the home network; with the FPS tile the name of the game |
 | `window.json` | where the settings window was |
 | `installed.json` | the names of the program's own files, after an update |

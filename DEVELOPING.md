@@ -52,6 +52,11 @@ word of your own when you start the built exe for a try: then it stays apart fro
   it goes into each value's minimum, maximum and last hour (`history.rs`) – in memory only, nothing is written to the
   disk, and gone when the monitor ends. Efficiency mode while
   the detail window is closed and no fan is controlled. It controls the fans, logs the power and reads the smart plug.
+- **When the Nvidia driver does not answer** (`nvml::Link`; an update of the driver breaks the connection for good): that round
+  already reads the card through LHM. After three failures in a row the connection is dropped and opened again every 30 s; the log
+  says once that it is lost and once that it is back. `nvmlInit` pins `nvml.dll` in the process, so freeing it does not bring the new
+  one: from the second time on it is loaded by its path in the driver store, which is another one for each version of the driver.
+  A PC without such a card is asked once per connection to the bridge.
 - **The detail window** (`window.rs`) says over its pipe what it shows; the monitor then reads that each round and
   sends it. Closing the window gives all its memory back.
 - **The bridge** (`bridge\LhmBridge.cs`) is the only part with admin rights. It hands the fans back by itself in every
@@ -105,9 +110,15 @@ before it hands back.
 
 ## The data
 
-`dist\data\` holds `settings.json` (settings, fan curves, the window's place), `hardware_monitor_energy.json` and
-`hardware_monitor_plug.json` (the power logs), `hardware_monitor_minutes.json` (the last hour per minute),
-`hardware_monitor_drives.json` (the drives' wear) and `log.txt`. The Toolbox's *Export…* takes all of it along except the log.
+`dist\data\` holds `settings.json` (settings, fan curves, names of fans and devices, the window's place),
+`power_per_hour_estimated.json` and `power_per_hour_smart_plug.json` (the power logs), `power_last_60_minutes.json` (the last hour per
+minute), `drive_wear_per_day.json` (the drives' wear) and `log.txt`. The Toolbox's *Export…* takes all of it along except the log.
+
+Until 2.0.0 the logs were called `hardware_monitor_energy`, `_plug`, `_minutes` and `_drives.json`. Every start gives old ones the new
+names (`data_files.rs`), because they can come back: an import of an export made by 2.0.0 (the Toolbox ends the program, writes the files
+and starts it again), or 2.0.0 run once more. If both are there, the old name wins – an import is meant to replace what is here –, and the
+other one is put aside as `<name>.replaced-<time>.json`. One that stays locked is used under its old name until the next start.
+
 The power logs are of version 2 since 2026-11-24 (per hour also
 CPU + GPU); a log of version 1 is discarded at the next start. The logs are saved every 5 minutes, the last hour
 once a minute, and all three when the monitor ends – also when Windows shuts down; only a crash or a power cut
@@ -131,7 +142,9 @@ beside the exe; the program in this repo's `dist\` reads the one of the repo.
 | `src/probe.rs` | PCIe link, SATA speed, network connection – from Windows, without admin rights |
 | `src/panels.rs` | the boxes above the tabs GPU (clock limit, power limit, PCIe), RAM (speed, XMP) and Motherboard (the voltages' colours) |
 | `src/fans.rs`, `src/energy.rs`, `src/plug.rs` | fan curves, "Check", pumps, the power estimate and logs, the smart plug (Modbus TCP, mDNS) |
-| `src/drive_log.rs` | the drives' wear, one entry a day (`data\hardware_monitor_drives.json`), and the forecast of their life from it |
+| `src/drive_log.rs` | the drives' wear, one entry a day (`data\drive_wear_per_day.json`), and the forecast of their life from it |
+| `src/data_files.rs` | the logs' names in `data\`, taking over the ones of 2.0.0, deleting them |
+| `src/device_names.rs` | the names the user gives to devices, and where the other tabs may show them |
 | `src/window.rs`, `src/link.rs` | the detail window and what goes between it and the monitor |
 | `src/history.rs`, `src/chart.rs` | each value's minimum, maximum and last hour (in the monitor's memory), and its chart in the window |
 | `src/content.rs`, `detail_window.json` | which tab shows which values |
@@ -156,6 +169,12 @@ beside the exe; the program in this repo's `dist\` reads the one of the repo.
 - **The memory's rated speed** (`panels.rs`): from the part number of G.Skill, Corsair, Kingston, Crucial Ballistix, TeamGroup and ADATA.
 - **Too hot**: from the red limit of CPU or GPU on the status is red and says so, with or without the numbers in the taskbar. The Toolbox
   makes an alarm of it when it lasts 5 s.
+- **A device's own name** (tab "Hardware data", `device_names` in `settings.json`): belongs to the device's `key` in `hardware_data.rs` – vendor and
+  product ID for USB, `PNPDeviceID` for cards, network and sound, model and serial number for drives, slot, part and serial number for
+  memory, else the name. A new kind of device only has to fill in `key` (`Device::with_key`, beginning with its category); without one, or
+  if two devices share it, it cannot be renamed. The key may hold a serial number: never show, copy or log it. The other tabs know only
+  the names of LHM and show the given one only if it is certain which device it is (`Headings`); `detail_window.json` goes on
+  matching the original names.
 - **The smart plug** is read on a thread of its own, so one that does not answer holds up nothing.
 
 ## Rules for changes
@@ -168,7 +187,8 @@ beside the exe; the program in this repo's `dist\` reads the one of the repo.
 - What goes over the bridge's pipe is only added to, never changed.
 - The fan curve editor controls the real fans – never switch a fan to Curve or Fixed on somebody's PC without
   asking.
-- Names of settings, of actions and of the files in `data\` stay: the user's data lives on.
+- Names of settings, of actions and of the files in `data\` stay: the user's data lives on. (The logs were renamed once, in 2.1.0, as their
+  names did not say what is in them. That took `data_files.rs`, which has to stay: exports of 2.0.0 bring the old names back.)
 - Everything optional is off by default.
 - New texts: `assets\i18n.json`, German and English, in plain words. No words of place ("above", "below") for things on the page: name
   the button or the section.
@@ -192,10 +212,12 @@ What to try by hand after a change to it. ✓ tried by hand, ◐ so far only by 
   with the pretend LibreHardwareMonitor)
 - ◐ "Set up" of 2.0.0 (checksum of the bridge, PawnIO in a fixed version)
 - ◐ A fresh PC from the release zip alone
+- ◐ The logs of 2.0.0 are there after the update; an import of an export made by 2.0.0
+- ◐ A name for a device: pencil, F2, right click; after a restart; in the other tabs
+- **Open:** an update of the Nvidia driver while the monitor runs: the GPU temperature goes on, the log says "answers again" (tried only with a
+  pretend card and by loading a second `nvml.dll` beside the first)
 
 ## Later
 
-- **NVML again after a driver update**: it is opened once per connection to the bridge; if the update makes it fail, the GPU
-  temperature stays "–" until a restart. After a few errors in a row: open it again, and read through LHM until then.
 - **A better "expected" for the day and the month**: from how the days went before – weekdays against weekends, what a morning or an
   evening usually uses – instead of the average of the finished days.

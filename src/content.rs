@@ -304,11 +304,22 @@ pub struct Row {
     pub kind: RowKind,
     /// A heading that is folded when the window opens (a click unfolds it).
     pub shut: bool,
+    /// Hardware data: the device of this row, if it can be given a name.
+    pub naming: Option<Naming>,
+}
+
+/// What renaming a row needs to know.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Naming {
+    /// Its key, its name as given (or ""), what Windows calls it, and whether another device is called the same.
+    One { key: String, given: String, original: String, twin: bool },
+    /// Several equal devices in one row of the overview: which one is meant only the details can tell.
+    Several(usize),
 }
 
 impl Row {
     fn new(key: String, depth: usize, text: String, kind: RowKind) -> Row {
-        Row { key, depth, text, kind, shut: false }
+        Row { key, depth, text, kind, shut: false, naming: None }
     }
 }
 
@@ -343,17 +354,25 @@ impl RowKind {
 pub fn hardware_rows(data: &crate::hardware_data::Data, overview: bool, private: bool) -> Vec<Row> {
     use crate::hardware_data as hd;
     let mut out = vec![];
+    let naming = |d: &hd::Device| {
+        let twin = data.iter().flat_map(|(_, devices)| devices).filter(|o| !o.summary && o.name == d.name).count() > 1;
+        (!d.key.is_empty()).then(|| Naming::One { key: d.key.clone(), given: d.given.clone(), original: d.name.clone(), twin })
+    };
     for (c, (category, devices)) in data.iter().enumerate() {
         out.push(Row::new(format!("hw{c}"), 0, hd::category_name(category), RowKind::Category { index: c }));
         if overview {
-            for (d, name) in hd::model_names(devices).into_iter().enumerate() {
-                out.push(Row::new(format!("hw{c}|o{d}"), 1, name, RowKind::Name { leaf: true }));
+            for (d, (name, same)) in hd::model_lines(devices).into_iter().enumerate() {
+                let naming = match same[..] {
+                    [one] => naming(one),
+                    _ => same.iter().any(|d| !d.key.is_empty()).then_some(Naming::Several(same.len())),
+                };
+                out.push(Row { naming, ..Row::new(format!("hw{c}|o{d}"), 1, name, RowKind::Name { leaf: true }) });
             }
             continue;
         }
         for (d, device) in devices.iter().enumerate() {
             let head = format!("hw{c}|d{d}");
-            out.push(Row::new(head.clone(), 1, device.name.clone(), RowKind::Name { leaf: false }));
+            out.push(Row { naming: naming(device), ..Row::new(head.clone(), 1, device.shown_name(), RowKind::Name { leaf: false }) });
             for (i, (field, value)) in device.fields.iter().enumerate() {
                 let value = hd::shown(field, value, private).to_string();
                 out.push(Row::new(format!("{head}|{i}"), 2, hd::field_name(field), RowKind::Info { field: field.clone(), value, level: device.level(field) }));

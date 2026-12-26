@@ -55,6 +55,9 @@ pub enum ToMonitor {
     Fan { id: String, config: Value },
     /// A motherboard header's name ("" = LHM's again).
     FanName { id: String, name: String },
+    /// A name for a device of the tab "Hardware data" ("" = the original one again): its key, what Windows calls it, and
+    /// whether another device is called the same (`device_names.rs`).
+    DeviceName { key: String, name: String, original: String, twin: bool },
     /// A motherboard header marked as CPU fan, or not any more.
     CpuFan { id: String, on: bool },
     /// "Boost": this fan at 100 % for `fans::BOOST`, then as set again.
@@ -117,6 +120,9 @@ pub struct Settings {
     /// The Power tab's chart: "bars" or "line".
     #[serde(default)]
     pub power_chart: String,
+    /// The names given to devices, by their key.
+    #[serde(default)]
+    pub device_names: crate::device_names::DeviceNames,
 }
 
 /// One controllable fan and what the control does with it.
@@ -214,4 +220,7 @@ pub struct State {
     /// The game and its frames per second (the overview's FPS tile) – while the switch is on and one runs.
     #[serde(default)]
     pub game: Option<crate::fps::Game>,
+    /// Not sent: the window works it out from `settings.device_names` – the names for the devices of the other tabs.
+    #[serde(skip)]
+    pub names: crate::device_names::Headings,
 }

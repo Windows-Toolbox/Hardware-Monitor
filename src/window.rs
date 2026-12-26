@@ -9,7 +9,7 @@
 //! dragging) and copied (Ctrl+C, right click), the footer explains the value under the mouse. Size and position are
 //! kept.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -20,7 +20,8 @@ use kit::t;
 use kit::ui;
 
 use crate::chart;
-use crate::content::{self, Content, Row, RowKind};
+use crate::content::{self, Content, Naming, Row, RowKind};
+use crate::device_names::{self, DeviceName, Headings};
 use crate::history::Series;
 use crate::hardware_data::{self, HardwareData};
 use crate::energy::num;
@@ -33,6 +34,8 @@ const ROW: f32 = 22.0;
 /// A value's bar – wider when a second value ("97 %") stands behind it.
 const BAR_WIDTH: f32 = 90.0;
 const BAR_WITH_PERCENT: f32 = 140.0;
+/// Under the mouse behind a device's name: a click renames it.
+const PENCIL: &str = "✏";
 const BAR_TYPES: [&str; 5] = ["Temperature", "Load", "Control", "Level", "Humidity"];
 /// Limits, not measurements – no traffic light.
 const NO_TRAFFIC_LIGHT: [&str; 3] = ["*Distance to TjMax", "Warning Temperature", "Critical Temperature"];
@@ -221,10 +224,25 @@ struct App {
     hw_overview: bool,
     /// A category's "Copy" was clicked.
     hw_copy: Option<usize>,
+    /// The device whose name is being typed.
+    renaming: Option<Renaming>,
+    /// Names just given, by key – shown at once, until the monitor's answer has them (or it is late).
+    names_given: BTreeMap<String, (DeviceName, Instant)>,
     /// A list tab: the row whose last hour is shown.
     chart: Option<ChartRow>,
     /// The values whose history the monitor was last asked for.
     history_asked: Vec<String>,
+}
+
+/// A device's name while it is typed, in the place of its row's text.
+struct Renaming {
+    key: String,
+    given: String,
+    original: String,
+    twin: bool,
+    text: String,
+    /// Just opened: the field gets the keyboard.
+    fresh: bool,
 }
 
 /// The row under the mouse this frame, and what a click there would copy.
@@ -261,6 +279,8 @@ impl App {
             hw_reading: None,
             hw_overview: true,
             hw_copy: None,
+            renaming: None,
+            names_given: BTreeMap::new(),
             chart: None,
             history_asked: vec![],
         }
@@ -274,6 +294,9 @@ impl App {
 
     fn show_tab(&mut self, i: usize) {
         if self.tab != i {
+            if let Some(msg) = self.end_renaming(true) {
+                self.send(&msg);
+            }
             self.tab = i;
             self.selected.clear();
             self.anchor = None;
@@ -347,6 +370,11 @@ impl eframe::App for App {
                 state.settings.privacy_mode = on;
             }
         }
+        self.names_given.retain(|key, (name, at)| state.settings.device_names.get(key).map_or("", |n| &n.name) != name.name && at.elapsed() < PRIVACY_WAIT);
+        for (key, (name, _)) in &self.names_given {
+            device_names::set(&mut state.settings.device_names, key, name.clone());
+        }
+        state.names = Headings::new(&state.settings.device_names, self.hw.as_ref(), state.hardware.as_deref().unwrap_or_default(), state.drives.as_ref());
         if kit::i18n::language() != state.settings.language && !state.settings.language.is_empty() {
             kit::i18n::set_language(&state.settings.language);
         }
@@ -367,6 +395,9 @@ impl eframe::App for App {
         });
         if geometry.is_some() {
             self.geometry = geometry;
+        }
+        if close && let Some(msg) = self.end_renaming(true) {
+            self.send(&msg);
         }
         if close && let Some(g) = &self.geometry {
             self.send(&ToMonitor::Geometry { value: g.clone() });
@@ -455,7 +486,7 @@ impl eframe::App for App {
         egui::CentralPanel::default().show(ui, |ui| match tab.as_ref().and_then(|t| t.view.clone()).as_deref() {
             None | Some("all") => {
                 if let Some(tab) = &tab {
-                    let rows = if answered { with_fan_names(content::rows(tab, state.hardware.as_deref().unwrap_or_default()), &state.fans) } else { vec![] };
+                    let rows = if answered { with_device_names(with_fan_names(content::rows(tab, state.hardware.as_deref().unwrap_or_default()), &state.fans), &state.names) } else { vec![] };
                     let empty = if answered { t!("window.no_sensors") } else { t!("window.loading_sensors") };
                     // The box above the values, if the tab has one.
                     match tab.panel.as_deref() {
@@ -656,7 +687,8 @@ impl App {
         self.ensure_hw(ctx);
         // The drives' health comes from the monitor and changes – added each frame, also to what is copied.
         let drives = state.drives.as_ref().map(crate::drive_view::parse).unwrap_or_default();
-        let hw = self.hw.as_ref().map(|h| HardwareData { data: hardware_data::with_health(&h.data, &drives), ..h.clone() });
+        let names = &state.settings.device_names;
+        let hw = self.hw.as_ref().map(|h| HardwareData { data: hardware_data::with_names(hardware_data::with_health(&h.data, &drives), names), ..h.clone() });
         let private = state.settings.privacy_mode;
         let mut not_yet = false;
         ui.add_space(6.0);
@@ -668,6 +700,7 @@ impl App {
                     out.footer = Some(t!(&format!("{id}.help")));
                 }
                 if b.clicked() && self.hw_overview != overview {
+                    out.send.extend(self.end_renaming(true));
                     self.hw_overview = overview;
                     self.selected.clear();
                     self.anchor = None;
@@ -737,7 +770,17 @@ impl App {
         let with_percent = rows.iter().any(|r| matches!(&r.kind, RowKind::Value { second: Some(_), .. }));
         let bar_width = if with_percent { BAR_WITH_PERCENT } else { BAR_WIDTH };
         let keys: Vec<String> = visible.iter().map(|r| r.key.clone()).collect();
-        self.keyboard(ctx, &visible, &keys);
+        // The device being renamed is not among them any more (folded away, unplugged): the field closes with its row.
+        if self.renaming.as_ref().is_some_and(|r| !visible.iter().any(|row| stands_for(row, &r.key))) {
+            self.renaming = None;
+        }
+        // While a name is typed, Ctrl+C, Ctrl+A, Escape and F2 are the field's.
+        let f2 = self.renaming.is_none() && ctx.input(|i| i.key_pressed(Key::F2));
+        match &self.renaming {
+            Some(r) => out.footer = Some(t!("hw.rename.help", name = r.original)),
+            None => self.keyboard(ctx, &visible, &keys),
+        }
+        let mut rename: Option<Naming> = None;
 
         let mut hover = None;
         let mut rects: Vec<(String, egui::Rect)> = vec![];
@@ -767,7 +810,7 @@ impl App {
                 let selected = self.selected.contains(&row.key);
                 if selected {
                     painter.rect_filled(rect, 2.0, ui.visuals().selection.bg_fill.gamma_multiply(0.6));
-                } else if resp.hovered() {
+                } else if resp.hovered() || (row.naming.is_some() && resp.contains_pointer()) {
                     painter.rect_filled(rect, 2.0, ui.visuals().widgets.hovered.weak_bg_fill.gamma_multiply(0.5));
                 }
                 let indent = 6.0 + row.depth as f32 * 18.0;
@@ -832,12 +875,35 @@ impl App {
                             }
                             left = arrow.max.x;
                         }
-                        let name = painter.text(egui::pos2(left + 4.0, y), Align2::LEFT_CENTER, &row.text, FontId::proportional(13.5), text_color);
-                        if pointer.is_some_and(|p| name.expand(3.0).contains(p)) {
-                            over_copyable = Some(row.text.clone());
+                        if self.renaming.as_ref().is_some_and(|r| stands_for(row, &r.key)) {
+                            let field = egui::Rect::from_min_max(egui::pos2(left + 2.0, rect.min.y + 1.0), egui::pos2((rect.max.x - 6.0).min(left + 340.0), rect.max.y - 1.0));
+                            out.send.extend(self.name_field(ui, &resp, field));
+                        } else {
+                            let name = painter.text(egui::pos2(left + 4.0, y), Align2::LEFT_CENTER, &row.text, FontId::proportional(13.5), text_color);
+                            if pointer.is_some_and(|p| name.expand(3.0).contains(p)) {
+                                over_copyable = Some(row.text.clone());
+                            }
+                            if resp.hovered() {
+                                let text = t!("window.click_name", name = row.text);
+                                hover = Some(Hover { explain: if row.naming.is_some() { format!("{text} {}", t!("hw.rename.hint")) } else { text } });
+                            }
+                            // The pencil: only under the mouse, for the keyboard there is F2.
+                            if matches!(row.naming, Some(Naming::One { .. })) && resp.contains_pointer() && !self.dragging && self.renaming.is_none() {
+                                let place = egui::Rect::from_center_size(egui::pos2((name.max.x + 16.0).min(rect.max.x - 14.0), y), egui::vec2(22.0, ROW));
+                                let pencil = ui.interact(place, resp.id.with("pencil"), Sense::click());
+                                pencil.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), t!("hw.rename")));
+                                painter.text(place.center(), Align2::CENTER_CENTER, PENCIL, FontId::proportional(13.0), if pencil.hovered() { ui::accent(ui) } else { ui::muted(ui) });
+                                if pencil.hovered() {
+                                    ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+                                    hover = Some(Hover { explain: t!("hw.rename.pencil") });
+                                }
+                                if pencil.clicked() {
+                                    rename = row.naming.clone();
+                                }
+                            }
                         }
-                        if resp.hovered() {
-                            hover = Some(Hover { explain: t!("window.click_name", name = row.text) });
+                        if f2 && resp.has_focus() {
+                            rename = row.naming.clone();
                         }
                     }
                     RowKind::Info { field, value, level } => {
@@ -934,6 +1000,7 @@ impl App {
                         }
                         words.join(", ")
                     }
+                    RowKind::Name { .. } if row.naming.is_some() => t!("hw.rename.key"),
                     _ => String::new(),
                 };
                 if row.kind.folds() {
@@ -978,6 +1045,13 @@ impl App {
                 let copy_one = self.copy_one(row);
                 resp.context_menu(|ui| {
                     let label = if matches!(row.kind, RowKind::Value { .. } | RowKind::Info { .. }) { t!("menu.copy_value") } else { t!("menu.copy_name") };
+                    if row.naming.is_some() {
+                        if ui.add(egui::Button::new(t!("hw.rename.menu")).shortcut_text("F2")).clicked() {
+                            rename = row.naming.clone();
+                            ui.close();
+                        }
+                        ui.separator();
+                    }
                     if ui.add_enabled(copy_one.is_some(), egui::Button::new(label)).clicked() {
                         menu_action = Some(("one", copy_one.clone()));
                         ui.close();
@@ -1052,7 +1126,58 @@ impl App {
             Some(("all", _)) => self.selected = keys.iter().cloned().collect(),
             _ => {}
         }
+        // F2 without a row that has the keyboard: the one that is selected.
+        if f2 && rename.is_none() && self.selected.len() == 1 {
+            rename = visible.iter().find(|r| self.selected.contains(&r.key)).and_then(|r| r.naming.clone());
+        }
+        match rename {
+            Some(Naming::One { key, given, original, twin }) => {
+                self.renaming = Some(Renaming { text: given.clone(), key, given, original, twin, fresh: true });
+                ctx.request_repaint();
+            }
+            Some(Naming::Several(n)) => self.confirm(t!("hw.rename.several", n = n), true),
+            None => {}
+        }
         hover
+    }
+
+    /// The field for a device's name, in its row (`row`: the row's response). Enter saves, and so does a click elsewhere, like
+    /// in Explorer; Escape leaves the name as it was.
+    fn name_field(&mut self, ui: &mut egui::Ui, row: &egui::Response, place: egui::Rect) -> Option<ToMonitor> {
+        let r = self.renaming.as_mut()?;
+        let edit = egui::TextEdit::singleline(&mut r.text).id(row.id.with("name")).hint_text(&r.original).char_limit(device_names::LONGEST).font(FontId::proportional(13.0)).margin(egui::Margin::symmetric(4, 1));
+        let field = ui.put(place, edit);
+        ui.ctx().accesskit_node_builder(field.id, |node| node.set_label(t!("hw.rename.field", name = r.original)));
+        if r.fresh {
+            r.fresh = false;
+            field.request_focus();
+            row.scroll_to_me(None);
+        }
+        if !field.lost_focus() {
+            return None;
+        }
+        let (enter, escape) = ui.input(|i| (i.key_pressed(Key::Enter), i.key_pressed(Key::Escape)));
+        if enter || escape {
+            // The keyboard goes on from the row.
+            row.request_focus();
+        }
+        self.end_renaming(!escape)
+    }
+
+    /// Closes the field. The name, if it is another one, is shown from now on and goes to the monitor, which stores it.
+    fn end_renaming(&mut self, save: bool) -> Option<ToMonitor> {
+        let r = self.renaming.take().filter(|_| save)?;
+        // The original name typed again is no name of its own.
+        let name = Some(device_names::clean(&r.text)).filter(|n| *n != r.original).unwrap_or_default();
+        if name == r.given {
+            return None;
+        }
+        if name.is_empty() && self.hw_overview {
+            // It may stand in one row with its equals again; the rows after it move up.
+            self.selected.clear();
+        }
+        self.names_given.insert(r.key.clone(), (DeviceName { name: name.clone(), original: r.original.clone(), twin: r.twin }, Instant::now()));
+        Some(ToMonitor::DeviceName { key: r.key, name, original: r.original, twin: r.twin })
     }
 
     /// Whether a heading is folded: as it starts (`Row::shut`), or the other way round once clicked.
@@ -1127,6 +1252,11 @@ impl App {
         let message = if rows.len() == 1 { t!("window.one_row_copied") } else { t!("window.rows_copied", n = rows.len()) };
         self.copy(ctx, text, message);
     }
+}
+
+/// Whether this row is where the device with this key gets its name.
+fn stands_for(row: &Row, key: &str) -> bool {
+    matches!(&row.naming, Some(Naming::One { key: k, .. }) if k == key)
 }
 
 /// A click by keyboard or screen reader, not with the mouse.
@@ -1258,6 +1388,14 @@ fn with_fan_names(mut rows: Vec<Row>, fans: &[link::Fan]) -> Vec<Row> {
     rows
 }
 
+/// The names given in the tab "Hardware data", in the headings with a device's own name (not in the titles of the file).
+fn with_device_names(mut rows: Vec<Row>, names: &Headings) -> Vec<Row> {
+    for row in rows.iter_mut().filter(|r| matches!(r.kind, RowKind::Device { count: None, .. })) {
+        row.text = names.heading(&row.text);
+    }
+    rows
+}
+
 /// Draws a view without a window and hands out what a screen reader gets – for the tests of the views.
 #[cfg(test)]
 pub(crate) mod testing {
@@ -1296,6 +1434,11 @@ pub(crate) mod testing {
             &self.nodes().find(|(_, n)| n.label() == Some(name)).unwrap_or_else(|| panic!("no {name:?}")).1
         }
 
+        /// Where every widget with this name is.
+        pub fn every(&self, name: &str) -> Vec<egui::accesskit::Rect> {
+            self.nodes().filter(|(_, n)| n.label() == Some(name)).filter_map(|(_, n)| n.bounds()).collect()
+        }
+
         /// What a screen reader asks of the widget with this name.
         pub fn ask(&self, name: &str, action: egui::accesskit::Action) -> Vec<Event> {
             let target_node = self.nodes().find(|(_, n)| n.label() == Some(name)).unwrap_or_else(|| panic!("no {name:?}")).0;
@@ -1307,6 +1450,250 @@ pub(crate) mod testing {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    use super::testing::Screen;
+    use egui::accesskit::Action;
+    use egui::{Event, Modifiers, PointerButton, Role};
+    use serde_json::json;
+
+    /// The whole window without a window: drawn off-screen, with a pretend monitor at the other end of its pipe.
+    struct Window {
+        app: App,
+        screen: Screen,
+        said: mpsc::Receiver<ToMonitor>,
+        _server: ipc::Server,
+    }
+
+    impl Window {
+        /// With the hardware data of these devices, on that tab.
+        fn new(name: &str, data: serde_json::Value) -> Window {
+            kit::texts!();
+            kit::i18n::set_language("en");
+            let id = format!("hardware_monitor.test-{}-{name}", std::process::id());
+            let server = ipc::Server::bind(&id).unwrap();
+            let conn = ipc::connect(&id).unwrap();
+            let monitor = server.accept().unwrap();
+            let (tell, said) = mpsc::channel();
+            std::thread::spawn(move || {
+                while let Some(line) = monitor.read_line() {
+                    if tell.send(serde_json::from_str(&line).unwrap()).is_err() {
+                        break;
+                    }
+                }
+            });
+            let content = Content::parse(r#"{"tabs": [{"title": "Data", "view": "hardware_data"}, {"title": "Values", "view": "all"}, {"title": "Drives", "view": "health"}, {"title": "Overview", "view": "overview"}]}"#).unwrap();
+            let shared = Arc::new(Mutex::new(Shared { state: Some(State { started: 1, ..Default::default() }), ..Default::default() }));
+            let mut app = App::new(conn, shared, content, None);
+            // Not the symbol of a window there is none of.
+            app.first_frame = false;
+            app.hw = Some(HardwareData { data: hardware_data::parse(&json!({"wmi": data})), computer: "PC".into(), speed: None });
+            let mut w = Window { app, screen: Screen::new(), said, _server: server };
+            w.draw(vec![]);
+            w.draw(vec![]);
+            w
+        }
+
+        fn state(&self, change: impl FnOnce(&mut State)) {
+            change(lock(&self.app.shared).state.as_mut().unwrap());
+        }
+
+        fn draw(&mut self, events: Vec<Event>) {
+            let app = &mut self.app;
+            self.screen.draw(events, |ui| eframe::App::ui(app, ui, &mut eframe::Frame::_new_kittest()));
+        }
+
+        /// A key goes down and up, a frame each.
+        fn press(&mut self, key: Key, modifiers: Modifiers) {
+            for pressed in [true, false] {
+                self.draw(vec![Event::Key { key, physical_key: None, pressed, repeat: false, modifiers }]);
+            }
+        }
+
+        fn write(&mut self, text: &str) {
+            self.draw(vec![Event::Text(text.into())]);
+        }
+
+        fn choose(&mut self, name: &str) {
+            let click = self.screen.ask(name, Action::Click);
+            self.draw(click);
+            self.draw(vec![]);
+        }
+
+        /// The middle of a widget.
+        fn middle(&self, name: &str) -> egui::Pos2 {
+            let b = self.screen.named(name).bounds().unwrap();
+            egui::pos2((b.x0 + b.x1) as f32 / 2.0, (b.y0 + b.y1) as f32 / 2.0)
+        }
+
+        fn point(&mut self, pos: egui::Pos2) {
+            for _ in 0..3 {
+                self.draw(vec![Event::PointerMoved(pos)]);
+            }
+        }
+
+        fn click(&mut self, pos: egui::Pos2, button: PointerButton) {
+            self.point(pos);
+            for pressed in [true, false] {
+                self.draw(vec![Event::PointerButton { pos, button, pressed, modifiers: Modifiers::NONE }]);
+            }
+            self.draw(vec![]);
+        }
+
+        /// What stands in the list: rows, headings.
+        fn rows(&self, role: Role) -> Vec<String> {
+            let mut rows: Vec<String> = self.screen.all(role).into_iter().map(|(name, _)| name).collect();
+            rows.sort();
+            rows
+        }
+
+        fn fields(&self) -> usize {
+            self.screen.all(Role::TextInput).len()
+        }
+
+        /// The names sent to the monitor since the last time: (key, name, original, twin).
+        fn sent(&self) -> Vec<(String, String, String, bool)> {
+            let mut out = vec![];
+            while let Ok(msg) = self.said.recv_timeout(Duration::from_millis(100)) {
+                if let ToMonitor::DeviceName { key, name, original, twin } = msg {
+                    out.push((key, name, original, twin));
+                }
+            }
+            out
+        }
+    }
+
+    fn usb(ids: &str, name: &str) -> serde_json::Value {
+        json!({"Name": name, "PNPDeviceID": format!(r"USB\VID_{ids}\1&2")})
+    }
+
+    fn sent(key: &str, name: &str, original: &str, twin: bool) -> Vec<(String, String, String, bool)> {
+        vec![(key.into(), name.into(), original.into(), twin)]
+    }
+
+    #[test]
+    fn a_device_gets_a_name_by_keyboard() {
+        let mut w = Window::new("keyboard", json!({"usb": [usb("0DB0&PID_0076", "USB Input Device"), usb("046D&PID_C539", "Receiver")]}));
+        assert_eq!(w.rows(Role::ListBoxOption), ["Receiver", "USB device (MSI)"]);
+        assert!(w.screen.all(Role::ListBoxOption).iter().all(|(_, more)| more == "F2 to rename"), "a screen reader says how");
+        // Nothing selected: F2 does nothing.
+        w.press(Key::F2, Modifiers::NONE);
+        assert_eq!(w.fields(), 0);
+        w.choose("USB device (MSI)");
+        let selected = w.app.selected.clone();
+        assert_eq!(selected.len(), 1);
+        w.press(Key::F2, Modifiers::NONE);
+        w.screen.named("Your name for “USB device (MSI)”");
+        // Typing belongs to the field: the list neither selects all nor copies.
+        w.write("Keybard");
+        w.press(Key::A, Modifiers::COMMAND);
+        w.draw(vec![Event::Copy]);
+        assert!(w.app.selected == selected && w.app.message.is_none());
+        w.write("Lights");
+        w.press(Key::Enter, Modifiers::NONE);
+        assert_eq!(w.sent(), sent("usb|0DB0:0076", "Lights", "USB device (MSI)", false));
+        // Shown at once, before the monitor has answered.
+        assert_eq!((w.rows(Role::ListBoxOption), w.fields()), (vec!["Lights (MSI)".to_string(), "Receiver".into()], 0));
+        // The answer: from now on it counts, and what the monitor says later too.
+        let name = DeviceName { name: "Lights".into(), original: "USB device (MSI)".into(), twin: false };
+        w.state(|s| device_names::set(&mut s.settings.device_names, "usb|0DB0:0076", name));
+        w.draw(vec![]);
+        assert!(w.app.names_given.is_empty());
+        assert_eq!(w.rows(Role::ListBoxOption), ["Lights (MSI)", "Receiver"]);
+        // Escape: as it was, and the selection too.
+        w.press(Key::F2, Modifiers::NONE);
+        w.write("X");
+        w.press(Key::Escape, Modifiers::NONE);
+        assert_eq!((w.fields(), w.app.selected.len(), w.sent().len()), (0, 1, 0));
+        assert_eq!(w.rows(Role::ListBoxOption), ["Lights (MSI)", "Receiver"]);
+        // Enter without a change says nothing; the row has the keyboard again, so F2 works at once.
+        w.press(Key::F2, Modifiers::NONE);
+        w.press(Key::Enter, Modifiers::NONE);
+        assert_eq!((w.fields(), w.sent().len()), (0, 0));
+        // Empty: the original name again.
+        w.press(Key::F2, Modifiers::NONE);
+        w.press(Key::A, Modifiers::COMMAND);
+        w.press(Key::Delete, Modifiers::NONE);
+        w.press(Key::Enter, Modifiers::NONE);
+        assert_eq!(w.sent(), sent("usb|0DB0:0076", "", "USB device (MSI)", false));
+        assert_eq!(w.rows(Role::ListBoxOption), ["Receiver", "USB device (MSI)"]);
+    }
+
+    #[test]
+    fn a_device_gets_a_name_by_mouse() {
+        let disk = |n: &str, serial: &str| json!({"DeviceId": n, "FriendlyName": "SSD", "SerialNumber": serial});
+        let mut w = Window::new("mouse", json!({"disks": [disk("0", "S1"), disk("1", "S2")], "usb": [usb("046D&PID_C539", "Receiver")]}));
+        // Two equal ones in one row: only the details can tell them apart, and that is said.
+        assert_eq!(w.rows(Role::ListBoxOption), ["2× SSD", "Receiver"]);
+        w.choose("2× SSD");
+        w.press(Key::F2, Modifiers::NONE);
+        assert!(w.fields() == 0 && w.app.message.as_ref().is_some_and(|m| m.text.contains("2 equal devices")));
+        w.app.message = None;
+        w.choose("Details");
+        // The pencil comes with the mouse.
+        let head = w.middle("Receiver");
+        assert!(w.screen.all(Role::Button).iter().all(|(name, _)| name != "Rename"));
+        w.point(head);
+        assert!(w.app.footer.0.contains("F2"), "{}", w.app.footer.0);
+        let pencil = w.middle("Rename");
+        w.click(pencil, PointerButton::Primary);
+        w.draw(vec![]);
+        assert_eq!((w.fields(), w.app.collapsed.len()), (1, 0), "the row itself was not clicked");
+        assert!(w.app.footer.0.contains("Enter saves"), "{}", w.app.footer.0);
+        w.write("Mouse");
+        // A click elsewhere saves, as in Explorer.
+        w.click(egui::pos2(300.0, 600.0), PointerButton::Primary);
+        assert_eq!(w.sent(), sent("usb|046D:C539", "Mouse", "Receiver", false));
+        assert!(w.rows(Role::DisclosureTriangle).contains(&"Mouse (Receiver)".to_string()));
+        assert!(w.screen.all(Role::ListBoxOption).contains(&("Original name".into(), "Receiver".into())));
+        // The menu of the right button, on the second of the two drives.
+        let second = {
+            let heads: Vec<egui::accesskit::Rect> = w.screen.every("SSD");
+            heads.iter().map(|b| egui::pos2(60.0, (b.y0 + b.y1) as f32 / 2.0)).max_by(|a, b| a.y.total_cmp(&b.y)).unwrap()
+        };
+        w.click(second, PointerButton::Secondary);
+        let entry = w.middle("Rename… F2");
+        w.click(entry, PointerButton::Primary);
+        assert_eq!(w.fields(), 1);
+        w.write("Games");
+        // Another view: what was typed is saved.
+        w.choose("Overview");
+        assert_eq!(w.sent(), sent("drives|SSD|S2", "Games", "SSD", true));
+        assert_eq!(w.rows(Role::ListBoxOption), ["Games (SSD)", "Mouse (Receiver)", "SSD"]);
+    }
+
+    /// The other tabs say the name too – not where two devices are called the same.
+    #[test]
+    fn a_heading_says_the_given_name() {
+        let disk = |n: &str, name: &str| json!({"DeviceId": n, "FriendlyName": name, "SerialNumber": format!("S{n}")});
+        let mut w = Window::new("heading", json!({"disks": [disk("0", "Fast"), disk("1", "Twin"), disk("2", "Twin")]}));
+        let drive = |n: usize, name: &str| json!({"id": format!("/nvme/{n}"), "type": "Storage", "name": name, "device": "drive", "sensors": [{"id": format!("t{n}"), "type": "Temperature", "name": "Temperature", "value": 40.0}]});
+        w.state(|s| {
+            for (key, name, original) in [("drives|Fast|S0", "Games", "Fast"), ("drives|Twin|S1", "Backup", "Twin")] {
+                device_names::set(&mut s.settings.device_names, key, DeviceName { name: name.into(), original: original.into(), twin: false });
+            }
+            s.hardware = Some([drive(0, "Fast"), drive(1, "Twin")].into_iter().map(|h| serde_json::from_value(h).unwrap()).collect());
+            s.answers = Want { view: "list".into(), devices: None };
+        });
+        w.app.show_tab(1);
+        w.draw(vec![]);
+        w.draw(vec![]);
+        let heads = w.rows(Role::DisclosureTriangle);
+        assert!(heads.contains(&"Games (Fast)".to_string()) && heads.contains(&"Twin".to_string()), "{heads:?}");
+        // The tab "Drives" and the overview's tile of the warmest drive.
+        w.app.show_tab(2);
+        w.state(|s| s.drives = Some(json!({"drives": [{"number": 0, "model": "Fast", "status": "Good"}, {"number": 1, "model": "Twin", "status": "Good"}, {"number": 2, "model": "Twin", "status": "Good"}]})));
+        w.draw(vec![]);
+        assert_eq!(w.rows(Role::ListBoxOption), ["0  Games (Fast)", "1  Twin", "2  Twin"]);
+        w.app.show_tab(3);
+        w.state(|s| {
+            s.answers = content::want(&w.app.content.tabs[3]);
+            s.hardware.as_mut().unwrap()[0].sensors[0].value = 50.0;
+        });
+        w.draw(vec![]);
+        let tiles = w.screen.all(Role::ListBoxOption);
+        assert!(tiles.iter().any(|(_, more)| more.contains("Games (Fast)")), "{tiles:?}");
+        assert!(w.screen.ctx.fonts_mut(|f| f.has_glyph(&FontId::proportional(13.0), PENCIL.chars().next().unwrap())), "the pencil can be drawn");
+    }
 
     #[test]
     fn a_place_left_of_the_main_screen() {

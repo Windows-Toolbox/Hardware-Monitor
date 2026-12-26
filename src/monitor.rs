@@ -26,7 +26,7 @@ use crate::fans::{self, Controller, Fans};
 use crate::fps::{self, Picker};
 use crate::history::History;
 use crate::link::{self, ToWindow};
-use crate::nvml::Nvml;
+use crate::nvml::{self, Nvml};
 use crate::plug::{self, Plug};
 use crate::ryzen;
 use crate::sensors::{self, Hardware, Reading, Sensor};
@@ -54,11 +54,6 @@ const PLUG_WAIT: Duration = Duration::from_millis(100);
 /// CPU blue, GPU green – the stripes under the numbers in the taskbar, as the Python version's icons had them.
 const STRIPE_CPU: u32 = 0x468cff;
 const STRIPE_GPU: u32 = 0x76b900;
-
-pub const ENERGY_FILE: &str = "hardware_monitor_energy.json";
-pub const PLUG_FILE: &str = "hardware_monitor_plug.json";
-/// The last hour per minute (`energy::MinuteLog`).
-pub const MINUTES_FILE: &str = "hardware_monitor_minutes.json";
 
 /// The fans through the bridge.
 struct Through<'a>(&'a Bridge);
@@ -319,6 +314,8 @@ pub fn run(rt: &Runtime<Monitor>) {
     let mut history = History::new(seconds(SystemTime::now()));
     // Likewise: a pump that stands still after a new connection turned before it.
     let mut pump_watch = fans::PumpWatch::default();
+    // Likewise: the Nvidia driver, once found, is looked for again when it does not answer.
+    let mut driver: nvml::Driver = nvml::Link::new(Nvml::open);
     while wanted(rt) {
         crate::delete_logs_if_asked(rt);
         crate::do_orders(rt, None);
@@ -332,7 +329,7 @@ pub fn run(rt: &Runtime<Monitor>) {
         }
         match Bridge::start() {
             Ok(b) => {
-                if let Err(why) = session(rt, &b, &mut history, &mut pump_watch) {
+                if let Err(why) = session(rt, &b, &mut history, &mut pump_watch, &mut driver) {
                     app::log(&format!("the Rust monitor stopped reading: {why}"));
                     if b.hung() {
                         drop(b);
@@ -356,18 +353,19 @@ pub fn run(rt: &Runtime<Monitor>) {
 
 /// One connection to the bridge: open, then read round after round. `Err` when the bridge failed. However it ends,
 /// every fan is handed back and the logs are saved.
-fn session(rt: &Runtime<Monitor>, b: &Bridge, history: &mut History, pump_watch: &mut fans::PumpWatch) -> Result<(), String> {
+fn session(rt: &Runtime<Monitor>, b: &Bridge, history: &mut History, pump_watch: &mut fans::PumpWatch, driver: &mut nvml::Driver) -> Result<(), String> {
     let opened = b.ask(json!({"cmd": "open", "groups": sensors::FAST_GROUPS}))?;
     if opened["elevated"].as_bool() != Some(true) {
         app::log("the bridge runs without admin rights – CPU and motherboard values are missing");
     }
-    let nvml = Nvml::open();
+    driver.look();
     // The conversions of `detail_window.json` for boards LHM does not know – read again when the file changes.
     let mut conversions = Conversions::default();
-    let mut energy = EnergyLog::load(app::data_dir().join(ENERGY_FILE));
-    let mut plug_log = PlugLog::load(app::data_dir().join(PLUG_FILE));
-    let mut minutes = MinuteLog::load(app::data_dir().join(MINUTES_FILE));
-    let mut drive_log = crate::drive_log::DriveLog::load(app::data_dir().join(crate::drive_log::FILE));
+    let files = rt.with(|p, _| p.files.clone());
+    let mut energy = EnergyLog::load(files.estimate);
+    let mut plug_log = PlugLog::load(files.plug);
+    let mut minutes = MinuteLog::load(files.minutes);
+    let mut drive_log = crate::drive_log::DriveLog::load(files.drives);
     // (day, when) of the last time the drives were read for their log.
     let mut drive_log_tried: Option<(String, Instant)> = None;
     let mut plug: Option<PlugReader> = None;
@@ -419,8 +417,16 @@ fn session(rt: &Runtime<Monitor>, b: &Bridge, history: &mut History, pump_watch:
             efficiency = Some(on);
         }
 
-        // The GPU through LHM every round only if NVML cannot give the chosen sensor.
-        let gpu_by_nvml = nvml.is_some() && (s.gpu_sensor == "auto" || s.gpu_sensor == "GPU Core");
+        // The GPU through LHM every round only if NVML cannot give the chosen sensor – or does not answer: read before the
+        // bridge is asked, so that already the first round without it has LHM's values.
+        let (gpu_temp, change) = driver.temperature(Instant::now());
+        match change {
+            Some(nvml::Change::Lost) => app::log("the Nvidia driver does not answer any more (was it updated?) – the graphics card is read through LibreHardwareMonitor until it does"),
+            Some(nvml::Change::Back) => app::log("the Nvidia driver answers again"),
+            None => {}
+        }
+        let nvml = driver.card();
+        let gpu_by_nvml = gpu_temp.is_some() && (s.gpu_sensor == "auto" || s.gpu_sensor == "GPU Core");
         let mut types: Vec<&str> = sensors::types("cpu").to_vec();
         for device in ["ram", "motherboard", "network"] {
             types.extend(sensors::types(device));
@@ -486,7 +492,7 @@ fn session(rt: &Runtime<Monitor>, b: &Bridge, history: &mut History, pump_watch:
         if fresh("gpu") {
             gpu_read = Some(Instant::now());
             gpu_ids = card_ids(&reading.hardware);
-        } else if let Some(n) = &nvml {
+        } else if let Some(n) = nvml {
             for (kind, name, value) in n.values() {
                 if let Some(id) = gpu_ids.get(&(kind.to_string(), name.to_string())) {
                     history.record(id, value, unix);
@@ -498,13 +504,14 @@ fn session(rt: &Runtime<Monitor>, b: &Bridge, history: &mut History, pump_watch:
         }
 
         let cpu = reading.temperature("cpu", &sensors::priority(&s.cpu_sensor, &sensors::CPU_SENSORS));
-        let gpu = if gpu_by_nvml { nvml.as_ref().and_then(Nvml::temperature) } else { reading.temperature("gpu", &sensors::priority(&s.gpu_sensor, &sensors::GPU_SENSORS)) };
-        let has_gpu = gpu_by_nvml || reading.has_temperature("gpu");
+        let gpu = if gpu_by_nvml { gpu_temp } else { reading.temperature("gpu", &sensors::priority(&s.gpu_sensor, &sensors::GPU_SENSORS)) };
+        // Also while neither the driver nor LHM has a value of it: its icon in the taskbar stays, with "--".
+        let has_gpu = driver.known() || reading.has_temperature("gpu");
 
         // Power: measured CPU and GPU, the rest from the settings – or the battery's discharge rate.
         let now = Instant::now();
         let at = SystemTime::now();
-        let gpu_power = if gpu_by_nvml { nvml.as_ref().and_then(Nvml::power) } else { reading.gpu_power() };
+        let gpu_power = if gpu_by_nvml { nvml.and_then(Nvml::power) } else { reading.gpu_power() };
         let estimate = reading.battery_power().unwrap_or_else(|| energy::wall_watts(reading.cpu_power(), gpu_power, s.energy_other_watts as f64, s.energy_psu_efficiency as f64));
         if s.energy_logging {
             energy.add(estimate, reading.cpu_power().unwrap_or(0.0) + gpu_power.unwrap_or(0.0), now, at);
@@ -679,6 +686,7 @@ fn session(rt: &Runtime<Monitor>, b: &Bridge, history: &mut History, pump_watch:
                 energy_currency: s.energy_currency.trim().to_string(),
                 plug: s.plug,
                 power_chart: s.power_chart.clone(),
+                device_names: s.device_names.clone(),
             };
             let temps = s.icon_order.iter().filter(|k| *k == "cpu" || has_gpu).map(|k| (k.clone(), if k == "cpu" { cpu } else { gpu })).collect();
             let fans = controller
@@ -732,9 +740,10 @@ fn session(rt: &Runtime<Monitor>, b: &Bridge, history: &mut History, pump_watch:
                 started: history.started,
                 history: wanted.iter().filter_map(|id| history.series(id, unix)).collect(),
                 own: own_values(history, estimate, plug_watts, game.as_ref().map(|g| g.fps)),
-                gpu: nvml.as_ref().map(Nvml::facts),
+                gpu: nvml.map(Nvml::facts),
                 ryzen: if cpu_tab { ryzen } else { None },
                 game: game.clone(),
+                names: Default::default(),
             };
             let _ = window.send(&ToWindow::State(Box::new(state)));
         }
@@ -758,7 +767,8 @@ fn session(rt: &Runtime<Monitor>, b: &Bridge, history: &mut History, pump_watch:
 
         // A "Delete all saved data" from the page while running: the power logs.
         if rt.with(|p, _| std::mem::take(&mut p.energy_delete_asked)) {
-            let ok = energy.delete_all() & plug_log.delete_all() & minutes.delete_all();
+            // Then the files under every name they may have.
+            let ok = energy.delete_all() & plug_log.delete_all() & minutes.delete_all() & crate::delete_logs();
             app::log(if ok { "the power logs were deleted" } else { "the power logs could not be deleted" });
         }
 
