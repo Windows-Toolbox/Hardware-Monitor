@@ -11,8 +11,11 @@
 //   {"cmd":"read","types":["Cpu",…]}               values of these hardware types (missing = all), each updated.
 //                                                   "errors": what could not be read or opened, "<device>: <why>"; such a
 //                                                   device has no values. "blind": true while the fans must be left alone
-//                                                   because of it (see below)
+//                                                   because of it (see below). "min" of a control: the slowest speed
+//                                                   the bridge sets, not LHM's own (`Least`)
 //   {"cmd":"set_fan","ids":["/…/control/0"],"pct":50}   take the fans of these Control sensors over
+//                                                   – never slower than 30 %, except a graphics card's, which keep
+//                                                   the minimum of their driver (`Least`)
 //                                                   – refused with an error that begins with "too hot: " while the
 //                                                   bridge has handed them back by itself (see below), and refused
 //                                                   while it is blind
@@ -394,7 +397,7 @@ class Session
                 // NaN is no JSON: it would make the whole answer unreadable.
                 if (s.Control != null && HasLimits(s.Control))
                     sensor["control"] = new Dictionary<string, object> {
-                        { "min", s.Control.MinSoftwareValue }, { "max", s.Control.MaxSoftwareValue }, { "mode", s.Control.ControlMode.ToString() } };
+                        { "min", Least(s.Control) }, { "max", s.Control.MaxSoftwareValue }, { "mode", s.Control.ControlMode.ToString() } };
                 sensors.Add(sensor);
             }
             unread.Remove(id);
@@ -413,6 +416,18 @@ class Session
     static bool HasLimits(IControl control)
     {
         return Real(control.MinSoftwareValue) && Real(control.MaxSoftwareValue);
+    }
+
+    // Slower than this no program gets a fan through the bridge: it must not be able to stop one. To stand still a fan has to be
+    // handed back (Auto).
+    const float Slowest = 30;
+
+    // The slowest speed `SetFan` sets, for a control with limits: whatever is not on a graphics card gets the limit – headers of the
+    // board, coolers and controllers on USB. A graphics card keeps its driver's minimum. Never above what the control can do.
+    static float Least(IControl control)
+    {
+        float min = control.MinSoftwareValue;
+        return OnBoard(control) ? Math.Max(min, Math.Min(Slowest, control.MaxSoftwareValue)) : min;
     }
 
     // Something the fans depend on cannot be read: nobody may set them. (Any other device, a power supply for one, has nothing
@@ -470,7 +485,7 @@ class Session
                 {
                     if (!free && OnBoard(c)) { busy = true; continue; }
                     string id = c.Sensor.Identifier.ToString();
-                    float value = Math.Max(c.MinSoftwareValue, Math.Min(c.MaxSoftwareValue, pct));
+                    float value = Math.Max(Least(c), Math.Min(c.MaxSoftwareValue, pct));
                     taken[id] = c;
                     c.SetSoftware(value);
                     bool gone;
@@ -494,6 +509,7 @@ class Session
         return ids.Any(owed.ContainsKey) ? Error("the fan chip did not take it – the bridge goes on trying") : Ok();
     }
 
+    // Everything but a graphics card.
     static bool OnBoard(IControl control)
     {
         return !control.Sensor.Identifier.ToString().StartsWith("/gpu");

@@ -52,6 +52,8 @@ Minimum, maximum and the last hour of each value are kept in memory only.
   others.
 - The bridge has no settings and reads no files that say what to do. It listens on a named pipe that only your own Windows account can
   open, takes one connection and knows a handful of commands: read values, set a fan, hand it back.
+- The bridge sets no fan slower than 30 %, whatever program asks for it; one that can do no more than that runs at its maximum. Only a
+  graphics card's fans are left to the minimum of its driver.
 - **Fans go back to the automatic control** of the board or the card when the program ends, crashes or closes the connection, when a
   command hangs in a driver, when the processor, a graphics card or the motherboard cannot be read, and when it gets far too hot although a program controls the fans: from 100 °C at the processor or 95 °C at
   the graphics card for 10 to 15 seconds. The bridge decides that by itself, even if the program hangs. It then refuses to set fans until it has
@@ -61,7 +63,10 @@ Minimum, maximum and the last hour of each value are kept in memory only.
 ## Honest limits
 
 - A program that runs under your Windows account can talk to the bridge as this one does: read the sensors and set fans. The limits
-  for the heat hold for it too. There is no lower limit for the speed of a fan.
+  for the heat and the lowest speed of 30 % hold for it too, so it cannot switch a fan off, but it can keep one slow until
+  it gets far too hot (and a few fans do not turn at 30 % yet).
+  A pump is no different to the bridge: that one never runs below 60 % is a rule of this program alone.
+- In Auto the board or the graphics card decides, and may let a fan stand still, as without this program.
 - If the bridge itself is ended by force (Task Manager, a crash of Windows), nobody hands the fans back. They keep their last speed until
   Windows restarts; until then even Auto may not bring back the board's own control.
 - Many processors slow themselves down at 90 or 95 °C and so never reach the 100 °C from which the bridge steps in. Against overheating

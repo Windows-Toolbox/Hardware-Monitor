@@ -1015,9 +1015,9 @@
     "de": "Einen Punkt ziehen zum Verschieben, Doppelklick fügt einen hinzu, Rechtsklick auf einen Punkt entfernt ihn. Änderungen gelten sofort.",
     "en": "Drag a point to move it, double-click to add one, right-click a point to remove it. Changes apply right away."
   },
-  "fans.minimum": {
-    "de": "Dieser Lüfter läuft nicht langsamer als {pct} %, solange er gesteuert wird (als Linie im Diagramm).",
-    "en": "This fan does not run slower than {pct} % while it is controlled (shown as a line in the chart)."
+  "fans.minimum.board": {
+    "de": "Lüfter am Mainboard laufen hier nie unter {pct} %, auch wenn Kurve oder fester Wert niedriger gespeichert sind. Ganz stehen bleiben kann ein Lüfter nur mit Auto – dann entscheidet das BIOS.",
+    "en": "Fans on the motherboard never run below {pct} % here, even if the curve or the fixed value is saved lower. Only with Auto can a fan stand still – then the BIOS decides."
   },
   "fans.minimum.gpu": {
     "de": "Die Grafikkarte erlaubt gesteuert nicht weniger als {pct} % (Linie im Diagramm). In Auto kann sie ihre Lüfter im Leerlauf ganz anhalten (0 RPM) – im Leerlauf meist leiser als jede Kurve.",

@@ -388,6 +388,59 @@ mod tests {
         assert_eq!(fake.log(), ["/lpc/0/control/0 40", "/lpc/0/control/0 default", "closed"]);
     }
 
+    /// Whoever talks to the bridge cannot stop a fan through it, or nearly: 30 % is the least for every fan that is not a graphics
+    /// card's. The way back is not touched by it.
+    #[test]
+    fn no_fan_but_a_graphics_cards_goes_below_30_percent() {
+        let mut fake = FakeBridge::start("slowest");
+        std::fs::write(fake.dir.join("card"), "").unwrap();
+        fake.open(&["IsCpuEnabled", "IsGpuEnabled"]);
+        fake.open(&["IsMotherboardEnabled", "IsControllerEnabled"]);
+        let values = fake.read();
+        // The limits it tells are the ones it keeps.
+        let limits = |hardware: &str, i: usize| {
+            let control = &device(&values, hardware)["sensors"][i]["control"];
+            (control["min"].as_f64().unwrap(), control["max"].as_f64().unwrap())
+        };
+        assert_eq!((limits("/lpc/0", 0), limits("/lpc/0", 1), limits("/gpu-nvidia/0", 1)), ((30.0, 100.0), (30.0, 100.0), (20.0, 100.0)));
+        assert_eq!([0, 1, 2].map(|i| limits("/cooler/0", i)), [(30.0, 100.0), (25.0, 25.0), (45.0, 100.0)], "never above what it can do");
+        let items = sensors::Reading::parse(&values).fans();
+        assert_eq!(items.iter().map(|i| (i.kind.as_str(), i.minimum)).collect::<Vec<_>>(), [("gpu", 20.0), ("case", 30.0), ("case", 30.0)], "and the window gets them");
+
+        let card = "/gpu-nvidia/0/control/0";
+        let (cooler, weak, strong) = ("/cooler/0/control/0", "/cooler/0/control/1", "/cooler/0/control/2");
+        for (id, asked, set) in [
+            (FAN, 0.0, "30"),
+            (FAN, 10.0, "30"),
+            (FAN, 29.0, "30"),
+            (FAN, -5.0, "30"),
+            (FAN, 30.0, "30"),
+            (FAN, 31.0, "31"),
+            (FAN, 100.0, "100"),
+            (FAN, 250.0, "100"),
+            (cooler, 0.0, "30"),
+            (weak, 0.0, "25"),
+            (weak, 100.0, "25"),
+            (strong, 0.0, "45"),
+            (card, 0.0, "20"),
+            (card, 25.0, "25"),
+        ] {
+            let before = fake.log().len();
+            fake.set(id, json!(asked)).unwrap();
+            fake.ask(json!({"cmd": "release", "ids": [id]})).unwrap();
+            assert_eq!(fake.log()[before..], [format!("{id} {set}"), format!("{id} default")], "{asked} %");
+        }
+        let before = fake.log().len();
+        assert!(fake.set(FAN, json!("NaN")).is_err() && fake.set(FAN, json!("-Infinity")).is_err());
+        assert_eq!(fake.log().len(), before);
+        // Several at once, each with its own limit; and back when the connection ends.
+        fake.ask(json!({"cmd": "set_fan", "ids": [FAN, card], "pct": 0})).unwrap();
+        assert_eq!(fake.end().0, Some(0));
+        let mut log = fake.log()[before..].to_vec();
+        log[..2].sort();
+        assert_eq!(log, ["/gpu-nvidia/0/control/0 20", "/lpc/0/control/0 30", "/lpc/0/control/0 default", "/gpu-nvidia/0/control/0 default", "closed"]);
+    }
+
     /// Quit, Stop or "Set up" right after the start: the bridge does not wait for the groups, and does not close LHM under them.
     #[test]
     fn the_bridge_ends_at_once_while_groups_are_still_added() {

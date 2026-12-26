@@ -87,6 +87,12 @@ The motherboard's fan chip and the graphics card keep the last speed they were t
 | "Set up" or "Uninstall" while a fan is controlled | the monitor ends its session first |
 | the bridge is ended by force | nobody. The fans keep their speed until Windows restarts: a new bridge finds the board's fan chip in manual mode and takes that for the state to go back to |
 
+**The slowest speed** is 30 % for everything that is not on a graphics card – the board's headers, coolers and controllers on USB. The
+bridge keeps to it (`Least` in `LhmBridge.cs`), whoever asks, so no program can switch a fan off through it, and says it as `min` of the control;
+the controller and the curve editor take it from there. Never above what a control can do: one with a maximum of 25 % runs at 25 %. A
+graphics card keeps its driver's minimum. A pump's 60 % are a rule of `fans.rs` alone. A fan stands still only after it was handed back
+(Auto). Curves and fixed speeds saved below the limit are not changed, only raised when they are applied and drawn.
+
 **Far too hot** is 100 °C at the processor or 95 °C at the graphics card's core in three readings in a row, one every 5 s. The
 limits lie well above the monitor's own rule (100 % from the red limits on, by default 90 and 83 °C): 100 °C is where many Intel
 processors slow themselves down (one with too little cooling can stay there under full load; then the board has the fans until it has
@@ -161,8 +167,8 @@ beside the exe; the program in this repo's `dist\` reads the one of the repo.
 ## Rules for changes
 
 - Everything is Rust, except the bridge `bridge\LhmBridge.cs` (C#, because LibreHardwareMonitor is a .NET library).
-  Keep the bridge small: it only hands over raw values – what they mean is worked out in Rust. The one thing it decides itself is
-  when the fans go back.
+  Keep the bridge small: it only hands over raw values – what they mean is worked out in Rust. The two things it decides itself are
+  when the fans go back and how slow they may run.
 - A change to `LhmBridge.cs` or `Emergency.cs` makes "Set up" necessary again (the installed copy differs) – until then the monitor
   reads nothing. Say so before installing such a build.
 - What goes over the bridge's pipe is only added to, never changed.
@@ -186,6 +192,8 @@ What to try by hand after a change to it. ✓ tried by hand, ◐ so far only by 
 - ✓ FPS of a game in a window beside the detail window
 - ✓ Fans on the real hardware: curve, fixed, several together, names, Boost, Pump, Check. **Open:** two headers on the developer PC do
   not take their settings, probably because of the pump
+- ◐ The least speed of 30 %: the editor's grey area, a header set to 30 % on the real hardware
+- ◐ "Expected" for the day and the month from days like them, and the old way with too few days
 - ◐ The smart plug or its Wi-Fi off for a minute: taskbar and fans go on
 - ◐ Too hot: the status turns red, the Toolbox gives an alarm
 - ◐ The bridge hands the fans back by itself: too hot, a command that hangs, a crash of the bridge, a device that cannot be read (only
