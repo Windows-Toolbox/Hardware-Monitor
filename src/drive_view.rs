@@ -7,13 +7,14 @@
 //! The bridge reads the health (DiskInfoToolkit, the library LHM uses) every 10 s while this tab is shown and hands
 //! over only raw facts; the rules of CrystalDiskInfo for "good", "caution" and "bad" are here. The values of right now
 //! come from LHM each round. A status is never shown by colour alone – the word is always there too. In privacy mode
-//! the serial number is hidden, also when copying.
+//! the serial number is hidden, also when copying. A click on a value of right now shows its last hour (`chart.rs`).
 
 use eframe::egui::{self, Align2, Color32, FontId, RichText, Sense};
 use kit::t;
 use kit::ui;
 use serde_json::Value;
 
+use crate::chart;
 use crate::energy::num;
 use crate::hardware_data;
 use crate::link::{State, ToMonitor};
@@ -209,6 +210,15 @@ pub struct DriveView {
     selected: Option<i64>,
     /// The SMART table is unfolded.
     smart_open: bool,
+    /// The value of right now whose last hour is shown (its sensor id).
+    chart: Option<String>,
+}
+
+/// A value of right now: its text and the sensor whose history a click on it shows.
+struct Live<'a> {
+    text: String,
+    sensor: &'a Sensor,
+    name: String,
 }
 
 /// LHM's device of a drive: its id ends with the drive's number ("/nvme/2" is drive 2) – or, failing that, the same
@@ -338,19 +348,27 @@ impl DriveView {
         // What it does right now (LHM).
         let device = state.hardware.as_deref().and_then(|h| lhm_device(d, h));
         let sensor = |kind: &str, names: &[&str]| device.and_then(|h| names.iter().find_map(|n| h.sensors.iter().find(|s| s.kind == kind && s.name == *n)));
-        let mut live: Vec<(String, String)> = vec![];
+        let mut live: Vec<(String, Vec<Live>)> = vec![];
         if let Some(t) = sensor("Temperature", &["Composite Temperature", "Temperature"]) {
-            live.push((t!("health.live.temp"), with_extremes(t)));
+            let name = t!("health.live.temp");
+            live.push((name.clone(), vec![Live { text: with_extremes(t), sensor: t, name }]));
         }
         if let (Some(r), Some(w)) = (sensor("Throughput", &["Read Rate"]), sensor("Throughput", &["Write Rate"])) {
-            live.push((t!("health.live.rw"), format!("{} / {}", fmt_value("Throughput", r.value), fmt_value("Throughput", w.value))));
+            fn part(s: &Sensor) -> Live<'_> { Live { text: fmt_value("Throughput", s.value), sensor: s, name: s.name.clone() } }
+            live.push((t!("health.live.rw"), vec![part(r), part(w)]));
         }
         if let Some(a) = sensor("Load", &["Total Activity"]) {
-            live.push((t!("health.live.activity"), fmt_value("Load", a.value)));
+            let name = t!("health.live.activity");
+            live.push((name.clone(), vec![Live { text: fmt_value("Load", a.value), sensor: a, name }]));
         }
         if let Some(u) = sensor("Load", &["Used Space"]) {
             let free = sensor("Data", &["Free Space"]).map(|f| format!("  ·  {}", t!("health.live.free", size = fmt_gb(f.value)))).unwrap_or_default();
-            live.push((t!("health.live.used"), format!("{}{free}", fmt_value("Load", u.value))));
+            let name = t!("health.live.used");
+            live.push((name.clone(), vec![Live { text: format!("{}{free}", fmt_value("Load", u.value)), sensor: u, name }]));
+        }
+        // A chart of another drive, or of a value that is gone, closes.
+        if !live.iter().flat_map(|l| &l.1).any(|l| Some(&l.sensor.id) == self.chart.as_ref()) {
+            self.chart = None;
         }
         ui.horizontal_top(|ui| {
             egui::Grid::new("drive_fields").num_columns(4).spacing([14.0, 4.0]).show(ui, |ui| {
@@ -412,13 +430,49 @@ impl DriveView {
         if !live.is_empty() {
             ui.add_space(8.0);
             ui.label(ui::caption(ui, &t!("health.live")));
+            let mut clicked = None;
             egui::Grid::new("drive_live").num_columns(2).spacing([10.0, 4.0]).show(ui, |ui| {
-                for (name, value) in &live {
+                for (name, parts) in &live {
                     ui.label(RichText::new(name).size(12.0).color(ui::muted(ui)));
-                    ui.label(value);
+                    ui.horizontal(|ui| {
+                        for (i, part) in parts.iter().enumerate() {
+                            if i > 0 {
+                                ui.label("/");
+                            }
+                            let open = self.chart.as_ref() == Some(&part.sensor.id);
+                            let text = format!("{}  {}", part.text, if open { "▾" } else { "▸" });
+                            let r = ui.add(egui::Label::new(text).sense(Sense::click())).on_hover_cursor(egui::CursorIcon::PointingHand);
+                            r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), open, format!("{}: {}", part.name, part.text)));
+                            if r.has_focus() {
+                                ui.painter().rect_stroke(r.rect.expand(2.0), 3.0, egui::Stroke::new(1.0, ui::accent(ui)), egui::StrokeKind::Outside);
+                            }
+                            if r.hovered() {
+                                out.footer = Some(t!("chart.value_help", name = part.name.clone()));
+                            }
+                            if r.clicked() {
+                                clicked = Some(part.sensor.id.clone());
+                            }
+                        }
+                    });
                     ui.end_row();
                 }
             });
+            if let Some(id) = clicked {
+                self.chart = if self.chart.as_ref() == Some(&id) { None } else { Some(id) };
+            }
+            if let Some(part) = live.iter().flat_map(|l| &l.1).find(|l| Some(&l.sensor.id) == self.chart.as_ref()) {
+                ui.add_space(4.0);
+                let (area, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), chart::HEIGHT), Sense::hover());
+                let title = format!("{}  ·  {}", d.model, part.name);
+                let small = chart::show(ui, area, &title, &part.sensor.kind, state.history.iter().find(|h| h.id == part.sensor.id));
+                if small.footer.is_some() {
+                    out.footer = small.footer;
+                }
+                if let Some(opener) = small.open {
+                    out.open = Some(chart::ChartOf { id: part.sensor.id.clone(), kind: part.sensor.kind.clone(), title, opener });
+                }
+                out.history = vec![part.sensor.id.clone()];
+            }
         }
 
         // The SMART table, folded away until asked for.

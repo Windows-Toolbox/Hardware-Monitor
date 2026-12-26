@@ -2391,6 +2391,50 @@
     "de": "gerade eben: {value}",
     "en": "just now: {value}"
   },
+  "chart.open": {
+    "de": "{name} groß anzeigen",
+    "en": "Show {name} large"
+  },
+  "chart.click": {
+    "de": "Klick zeigt den Verlauf groß, mit Zoom.",
+    "en": "Click shows the chart large, to zoom."
+  },
+  "chart.click_value": {
+    "de": "{value} – Klick zeigt den Verlauf groß.",
+    "en": "{value} – click to show the chart large."
+  },
+  "chart.value_help": {
+    "de": "{name} – Klick zeigt den Verlauf der letzten 60 Minuten.",
+    "en": "{name} – click to see its last 60 minutes."
+  },
+  "chart.close": {
+    "de": "Großen Verlauf schließen",
+    "en": "Close the large chart"
+  },
+  "chart.big": {
+    "de": "Verlauf: {name}",
+    "en": "Chart: {name}"
+  },
+  "chart.stats": {
+    "de": "Min {min} · Max {max} · Mittel {avg}",
+    "en": "Min {min} · Max {max} · Average {avg}"
+  },
+  "chart.none": {
+    "de": "Keine Werte dafür in der letzten Stunde.",
+    "en": "No values for this in the last hour."
+  },
+  "chart.none_here": {
+    "de": "Keine Werte in diesem Ausschnitt.",
+    "en": "No values in this stretch."
+  },
+  "chart.big_help": {
+    "de": "Mausrad oder + und −: zoomen · ziehen oder Pfeil links und rechts: verschieben · Doppelklick, Pos1 oder 0: ganze Stunde · Esc: schließen",
+    "en": "Mouse wheel or + and −: zoom · drag or left and right arrow: move · double click, Home or 0: whole hour · Esc: close"
+  },
+  "chart.point": {
+    "de": "{time} Uhr: {value}",
+    "en": "{time}: {value}"
+  },
   "ov.hint": {
     "de": "Klick auf eine Kachel zeigt ihren Verlauf der letzten 60 Minuten.",
     "en": "Click a tile to see its last 60 minutes."

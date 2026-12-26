@@ -5,7 +5,7 @@
 //! The two temperatures large at the top, privacy mode, "Loading data …" / "● Live", the
 //! gear (the settings); tabs that wrap; in a list tab the devices with their values, each with its minimum
 //! and maximum since the monitor started (or since "Reset") – a click on a row shows its last hour below it
-//! (`chart.rs`), a click on a value or a device name copies it, rows can be selected (click, Ctrl/Shift+click,
+//! (`chart.rs`; a click into that opens it large, with zoom), a click on a value or a device name copies it, rows can be selected (click, Ctrl/Shift+click,
 //! dragging) and copied (Ctrl+C, right click), the footer explains the value under the mouse. Size and position are
 //! kept.
 
@@ -36,6 +36,8 @@ const BAR_WITH_PERCENT: f32 = 140.0;
 const BAR_TYPES: [&str; 5] = ["Temperature", "Load", "Control", "Level", "Humidity"];
 /// Limits, not measurements – no traffic light.
 const NO_TRAFFIC_LIGHT: [&str; 3] = ["*Distance to TjMax", "Warning Temperature", "Critical Temperature"];
+/// A window lower than this (in points) gives the large chart all of itself.
+const ROOM_FOR_CHART: f32 = 420.0;
 /// How long "… copied" stays in the footer.
 const MESSAGE: Duration = Duration::from_secs(2);
 
@@ -163,6 +165,8 @@ pub struct ViewOut {
     pub history: Vec<String>,
     /// A link was clicked: go to this tab (its title).
     pub goto: Option<String>,
+    /// A small chart was clicked: show it large.
+    pub open: Option<chart::ChartOf>,
 }
 
 /// The row whose last hour is shown below it.
@@ -225,6 +229,8 @@ struct App {
     chart: Option<ChartRow>,
     /// The values whose history the monitor was last asked for.
     history_asked: Vec<String>,
+    /// The chart shown large, over the tab's content.
+    big: Option<chart::Large>,
 }
 
 /// The row under the mouse this frame, and what a click there would copy.
@@ -263,6 +269,7 @@ impl App {
             hw_copy: None,
             chart: None,
             history_asked: vec![],
+            big: None,
         }
     }
 
@@ -278,6 +285,7 @@ impl App {
             self.selected.clear();
             self.anchor = None;
             self.chart = None;
+            self.big = None;
         }
     }
 
@@ -394,6 +402,9 @@ impl eframe::App for App {
         }
 
         let mut footer: Option<(String, Color32)> = None;
+        // In a low window the large chart takes all of it: between the tabs and the footer it would get hardly a line.
+        let whole = self.big.is_some() && ui.max_rect().height() < ROOM_FOR_CHART;
+        if !whole {
         egui::Panel::top("header").show(ui, |ui| {
             ui.add_space(6.0);
             egui::Sides::new().show(
@@ -437,9 +448,11 @@ impl eframe::App for App {
                 self.show_tab(visible[k]);
             }
         });
+        }
 
         // The footer: what the last frame found under the mouse (egui draws again whenever the mouse moves).
         let (text, color) = self.footer.clone();
+        if !whole {
         egui::Panel::bottom("footer").show(ui, |ui| {
             ui.add_space(4.0);
             // Always room for two lines – a text of one line or two does not make the window below jump.
@@ -450,9 +463,21 @@ impl eframe::App for App {
             });
             ui.add_space(4.0);
         });
+        }
         let mut hover: Option<Hover> = None;
         let mut out = ViewOut::default();
+        let mut close_big = false;
+        // While a chart is large, the tab behind it is not drawn: nothing there scrolls, is clicked or takes a key.
         egui::CentralPanel::default().show(ui, |ui| match tab.as_ref().and_then(|t| t.view.clone()).as_deref() {
+            _ if self.big.is_some() => {
+                if let Some(big) = &mut self.big {
+                    let result = big.show(ui, state.history.iter().find(|h| h.id == big.of.id));
+                    out.footer = Some(result.footer);
+                    // Asked for also in the frame that closes it, so the small chart behind does not blink.
+                    out.history = vec![big.of.id.clone()];
+                    close_big = result.close;
+                }
+            }
             None | Some("all") => {
                 if let Some(tab) = &tab {
                     let rows = if answered { with_fan_names(content::rows(tab, state.hardware.as_deref().unwrap_or_default()), &state.fans) } else { vec![] };
@@ -515,6 +540,14 @@ impl eframe::App for App {
         }
         if let Some((text, message)) = out.copy {
             self.copy(&ctx, text, message);
+        }
+        if close_big && let Some(big) = self.big.take() {
+            ctx.memory_mut(|m| m.request_focus(big.of.opener));
+            ctx.request_repaint();
+        }
+        if let Some(of) = out.open.take() {
+            self.big = Some(chart::Large::new(of));
+            ctx.request_repaint();
         }
         if footer.is_none() {
             footer = out.footer.map(|f| (f, ui::muted(ui)));
@@ -971,8 +1004,12 @@ impl App {
                 {
                     let (area, _) = ui.allocate_exact_size(egui::vec2(width, chart::HEIGHT + 6.0), Sense::hover());
                     let area = egui::Rect::from_min_max(egui::pos2(area.min.x + indent + 18.0, area.min.y + 2.0), egui::pos2(area.max.x - 4.0, area.max.y - 4.0));
-                    if let Some(text) = chart::show(ui, area, &row.text, &sensor.kind, x.history.iter().find(|h| h.id == sensor.id)) {
+                    let small = chart::show(ui, area, &row.text, &sensor.kind, x.history.iter().find(|h| h.id == sensor.id));
+                    if let Some(text) = small.footer {
                         hover = Some(Hover { explain: text });
+                    }
+                    if let Some(opener) = small.open {
+                        out.open = Some(chart::ChartOf { id: sensor.id.clone(), kind: sensor.kind.clone(), title: row.text.clone(), opener });
                     }
                 }
                 let copy_one = self.copy_one(row);
@@ -1265,6 +1302,8 @@ pub(crate) mod testing {
 
     pub struct Screen {
         pub ctx: egui::Context,
+        /// The window's size in points.
+        pub size: egui::Vec2,
         out: egui::FullOutput,
     }
 
@@ -1273,11 +1312,11 @@ pub(crate) mod testing {
             let ctx = egui::Context::default();
             ctx.enable_accesskit();
             kit::ui::theme(&ctx, "dark", 1.0);
-            Screen { ctx, out: Default::default() }
+            Screen { ctx, size: egui::vec2(560.0, 640.0), out: Default::default() }
         }
 
         pub fn draw(&mut self, events: Vec<Event>, ui: impl FnMut(&mut egui::Ui)) {
-            let screen_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(560.0, 640.0)));
+            let screen_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, self.size));
             self.out = self.ctx.run_ui(egui::RawInput { screen_rect, events, ..Default::default() }, ui);
             self.out.textures_delta.clear();
         }
@@ -1330,5 +1369,257 @@ mod tests {
         assert_eq!(since_text(&[Some(started + 600), Some(started + 600)], started), format!("Min / max since {}", at(started + 600)));
         // Some reset later (a reset in another tab) – said so.
         assert_eq!(since_text(&[None, Some(started + 600)], started), format!("Min / max since {}, some only since {}", at(started), at(started + 600)));
+    }
+
+    /// A click of the mouse, and the frames after it.
+    fn click(w: &mut Window, pos: egui::Pos2) {
+        let button = |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        w.draw(vec![egui::Event::PointerMoved(pos)]);
+        w.draw(vec![button(true), button(false)]);
+        w.draw(vec![]);
+        w.draw(vec![]);
+    }
+
+    /// The middle of the widget with this name.
+    fn middle(w: &Window, name: &str) -> egui::Pos2 {
+        let r = w.screen.named(name).bounds().unwrap();
+        egui::pos2((r.x0 + r.x1) as f32 / 2.0, (r.y0 + r.y1) as f32 / 2.0)
+    }
+
+    /// The window with a pipe of its own to a pretend monitor, drawn off screen: the RAM tab with one value and its
+    /// last hour.
+    struct Window {
+        app: App,
+        screen: testing::Screen,
+        _server: ipc::Server,
+    }
+
+    const LOAD: &str = "/ram/load/0";
+
+    impl Window {
+        fn new(name: &str) -> Window {
+            kit::texts!();
+            kit::i18n::set_language("en");
+            let pipe = format!("hm_chart_test_{}_{name}", std::process::id());
+            let server = ipc::Server::bind(&pipe).unwrap();
+            let conn = ipc::connect(&pipe).unwrap();
+            let monitor = server.accept().unwrap();
+            std::thread::spawn(move || while monitor.read_line().is_some() {});
+            let content = Content::parse(include_str!("../detail_window.json")).unwrap();
+            let shared = Arc::new(Mutex::new(Shared::default()));
+            let mut app = App::new(conn, shared, content, None);
+            app.first_frame = false;
+            app.select_title("tab.ram");
+            let reading = crate::sensors::Reading::parse(&serde_json::json!({"hardware": [
+                {"id": "/ram", "type": "Memory", "name": "Total Memory", "parent": null, "sensors": [
+                    {"id": LOAD, "type": "Load", "name": "Memory", "value": 36.0}]}]}));
+            let end = 1_800_000_000;
+            let history = vec![Series { id: LOAD.into(), step: 2, end, values: (0..1800).map(|i| Some((i % 50) as f32)).collect() }];
+            let answers = content::want(&app.content.tabs[app.tab]);
+            lock(&app.shared).state = Some(State { hardware: Some(reading.hardware), answers, history, started: end - 4000, ..Default::default() });
+            let mut window = Window { app, screen: testing::Screen::new(), _server: server };
+            // (The box above the values would read the hardware data through the bridge.)
+            window.app.hw = Some(HardwareData { data: vec![], computer: String::new(), speed: None });
+            window.draw(vec![]);
+            window.draw(vec![]);
+            window
+        }
+
+        fn draw(&mut self, events: Vec<egui::Event>) {
+            let Window { app, screen, .. } = self;
+            let mut frame = eframe::Frame::_new_kittest();
+            screen.draw(events, |ui| eframe::App::ui(app, ui, &mut frame));
+        }
+
+        /// A click by screen reader on the widget with this name, and the frames after it.
+        fn press(&mut self, name: &str) {
+            let events = self.screen.ask(name, egui::accesskit::Action::Click);
+            self.draw(events);
+            self.draw(vec![]);
+            self.draw(vec![]);
+        }
+
+        fn key(&mut self, key: Key) {
+            let event = |pressed| egui::Event::Key { key, physical_key: None, pressed, repeat: false, modifiers: Default::default() };
+            self.draw(vec![event(true), event(false)]);
+            self.draw(vec![]);
+        }
+
+        /// The times the large chart shows, as it tells a screen reader ("…, 14:00:00–15:00:00").
+        fn shown_times(&self) -> String {
+            let description = self.screen.named("Chart: In use").description().unwrap().to_string();
+            description.rsplit(", ").next().unwrap().to_string()
+        }
+
+        fn has(&self, role: egui::Role, name: &str) -> bool {
+            self.screen.all(role).iter().any(|w| w.0 == name)
+        }
+
+        /// The row clicked (its small chart opens), then a click into that.
+        fn open(&mut self) {
+            self.press("In use");
+            self.press("Show In use large");
+            assert!(self.app.big.is_some());
+        }
+    }
+
+    #[test]
+    fn a_small_chart_opens_large_and_esc_closes_only_that() {
+        let mut w = Window::new("esc");
+        w.open();
+        assert_eq!(w.app.selected.len(), 1, "the row is selected");
+        assert!(w.has(egui::Role::Button, "Close the large chart"));
+        assert_eq!(w.app.history_asked, vec![LOAD.to_string()]);
+        assert!(w.screen.all(egui::Role::Label).iter().any(|l| l.0.starts_with("Min 0 % · Max 49 % · Average")));
+        w.key(Key::Escape);
+        assert!(w.app.big.is_none());
+        assert_eq!(w.app.selected.len(), 1, "Esc did not clear the selection");
+        assert!(w.app.chart.is_some(), "the small chart is still there");
+        assert_eq!(w.app.history_asked, vec![LOAD.to_string()]);
+    }
+
+    #[test]
+    fn the_close_button_and_another_tab_close_the_large_chart() {
+        let mut w = Window::new("x");
+        w.open();
+        w.press("Close the large chart");
+        assert!(w.app.big.is_none());
+        w.press("Show In use large");
+        assert!(w.app.big.is_some());
+        w.app.select_title("tab.overview");
+        w.draw(vec![]);
+        assert!(w.app.big.is_none());
+    }
+
+    #[test]
+    fn wheel_keys_and_a_double_click_zoom_the_large_chart() {
+        let mut w = Window::new("zoom");
+        w.open();
+        let all = w.shown_times();
+        // The wheel over the middle of the chart, away from "now".
+        let at = egui::pos2(250.0, 400.0);
+        w.draw(vec![egui::Event::PointerMoved(at)]);
+        w.draw(vec![egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, source: egui::MouseWheelSource::Unknown, delta: egui::vec2(0.0, 200.0), phase: egui::TouchPhase::Move, modifiers: Default::default() }]);
+        for _ in 0..40 {
+            w.draw(vec![]);
+        }
+        let closer = w.shown_times();
+        assert_ne!(closer, all);
+        // A pinch.
+        w.draw(vec![egui::Event::Zoom(2.0)]);
+        w.draw(vec![]);
+        assert_ne!(w.shown_times(), closer);
+        w.key(Key::Home);
+        assert_eq!(w.shown_times(), all);
+        w.key(Key::Plus);
+        let near_now = w.shown_times();
+        assert_ne!(near_now, all);
+        assert_eq!(near_now.split('–').nth(1), all.split('–').nth(1), "the keys stay at now");
+        w.key(Key::ArrowLeft);
+        assert_ne!(w.shown_times(), near_now);
+        w.key(Key::ArrowRight);
+        assert_eq!(w.shown_times(), near_now);
+        w.key(Key::Minus);
+        assert_eq!(w.shown_times(), all);
+        w.key(Key::Plus);
+        let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        w.draw(vec![button(true), button(false)]);
+        w.draw(vec![button(true), button(false)]);
+        w.draw(vec![]);
+        assert_eq!(w.shown_times(), all, "a double click shows all");
+        assert!(w.app.big.is_some());
+    }
+
+    #[test]
+    fn a_value_that_vanishes_and_the_smallest_window() {
+        let mut w = Window::new("gone");
+        w.open();
+        for size in [egui::vec2(320.0, 240.0), egui::vec2(120.0, 60.0), egui::vec2(1.0, 1.0), egui::vec2(560.0, 640.0)] {
+            w.screen.size = size;
+            w.draw(vec![egui::Event::PointerMoved(egui::pos2(size.x / 2.0, size.y / 2.0))]);
+            w.draw(vec![egui::Event::Zoom(3.0)]);
+            w.draw(vec![]);
+        }
+        kit::ui::theme(&w.screen.ctx, "light", 3.0);
+        w.draw(vec![]);
+        kit::ui::theme(&w.screen.ctx, "dark", 1.0);
+        // The device gone for a moment: the row is not there, the value is still asked for.
+        lock(&w.app.shared).state.as_mut().unwrap().hardware = Some(vec![]);
+        w.draw(vec![]);
+        w.draw(vec![]);
+        assert!(w.app.big.is_some());
+        assert_eq!(w.app.history_asked, vec![LOAD.to_string()]);
+        lock(&w.app.shared).state.as_mut().unwrap().history.clear();
+        w.draw(vec![]);
+        w.draw(vec![]);
+        assert!(w.app.big.is_some() && w.has(egui::Role::Label, "No values for this in the last hour."));
+        w.press("Close the large chart");
+        assert!(w.app.big.is_none());
+    }
+
+    #[test]
+    fn a_click_into_the_small_chart_and_dragging_the_large_one() {
+        let mut w = Window::new("mouse");
+        w.press("In use");
+        let at = middle(&w, "Show In use large");
+        click(&mut w, at);
+        assert!(w.app.big.is_some() && w.app.footer.0.len() > 1);
+        let x = middle(&w, "Close the large chart");
+        w.key(Key::Plus);
+        w.key(Key::Plus);
+        let near_now = w.shown_times();
+        // Dragging to the right goes into the past.
+        let from = egui::pos2(200.0, 400.0);
+        let button = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        w.draw(vec![egui::Event::PointerMoved(from)]);
+        w.draw(vec![button(from, true)]);
+        w.draw(vec![egui::Event::PointerMoved(from + egui::vec2(100.0, 0.0))]);
+        w.draw(vec![button(from + egui::vec2(100.0, 0.0), false)]);
+        w.draw(vec![]);
+        let dragged = w.shown_times();
+        assert_ne!(dragged, near_now);
+        // New data while in the past: the stretch stays put.
+        for series in &mut lock(&w.app.shared).state.as_mut().unwrap().history {
+            series.end += 60;
+        }
+        w.draw(vec![]);
+        w.draw(vec![]);
+        assert_eq!(w.shown_times(), dragged);
+        click(&mut w, x);
+        assert!(w.app.big.is_none());
+    }
+
+    #[test]
+    fn the_overview_and_the_drives_open_the_large_chart_too() {
+        let mut w = Window::new("drives");
+        let temp = "/nvme/0/temperature/0";
+        let reading = crate::sensors::Reading::parse(&serde_json::json!({"hardware": [
+            {"id": "/nvme/0", "type": "Storage", "name": "Example SSD", "parent": null, "sensors": [
+                {"id": temp, "type": "Temperature", "name": "Composite Temperature", "value": 41.0}]}]}));
+        for (tab, clicks) in [("tab.overview", vec!["Show Drives · warmest large"]), ("tab.drives", vec!["Temperature: 41 °C", "Show Example SSD  ·  Temperature large"])] {
+            w.app.select_title(tab);
+            {
+                let answers = content::want(&w.app.content.tabs[w.app.tab]);
+                let mut shared = lock(&w.app.shared);
+                let state = shared.state.as_mut().unwrap();
+                state.answers = answers;
+                state.hardware = Some(reading.hardware.clone());
+                state.drives = Some(serde_json::json!({"drives": [{"number": 0, "model": "Example SSD", "nvme": true, "ssd": true, "status": "Good", "temp": 41.0, "hours": 10, "attributes": []}]}));
+                state.history = vec![Series { id: temp.into(), step: 2, end: 1_800_000_000, values: vec![Some(41.0); 1800] }];
+            }
+            w.draw(vec![]);
+            w.draw(vec![]);
+            for name in clicks {
+                w.press(name);
+            }
+            assert!(w.app.big.is_some(), "{tab}");
+            assert_eq!(w.app.history_asked, vec![temp.to_string()], "{tab}");
+            w.key(Key::Escape);
+            assert!(w.app.big.is_none(), "{tab}");
+            assert_eq!(w.app.history_asked, vec![temp.to_string()], "{tab}: the small chart stays");
+        }
+        // Another click on the value closes its chart again.
+        w.press("Temperature: 41 °C");
+        assert!(!w.has(egui::Role::Button, "Show Example SSD  ·  Temperature large"));
     }
 }

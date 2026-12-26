@@ -223,8 +223,12 @@ impl OverviewView {
             if let Some(tile) = tiles.iter().find(|t| t.key == current) {
                 let (rect, _) = ui.allocate_exact_size(egui::vec2(width, chart::HEIGHT), Sense::hover());
                 let series = state.history.iter().find(|h| h.id == tile.sensor.id);
-                if let Some(text) = chart::show(ui, rect, &tile.title, &tile.sensor.kind, series) {
-                    out.footer = Some(text);
+                let small = chart::show(ui, rect, &tile.title, &tile.sensor.kind, series);
+                if small.footer.is_some() {
+                    out.footer = small.footer;
+                }
+                if let Some(opener) = small.open {
+                    out.open = Some(chart::ChartOf { id: tile.sensor.id.clone(), kind: tile.sensor.kind.clone(), title: tile.title.clone(), opener });
                 }
                 out.history = vec![tile.sensor.id.clone()];
             }
