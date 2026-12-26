@@ -151,7 +151,7 @@ beside the exe; the program in this repo's `dist\` reads the one of the repo.
 | `src/data_files.rs` | the logs' names in `data\`, taking over the ones of 2.0.0, deleting them |
 | `src/device_names.rs` | the names the user gives to devices, and where the other tabs may show them |
 | `src/window.rs`, `src/link.rs` | the detail window and what goes between it and the monitor |
-| `src/history.rs`, `src/chart.rs` | each value's minimum, maximum and last hour (in the monitor's memory), and its chart in the window |
+| `src/history.rs`, `src/chart.rs` | each value's minimum, maximum and last hour (in the monitor's memory), and its chart in the window: small under a row or tile, large with zoom after a click into it |
 | `src/content.rs`, `detail_window.json` | which tab shows which values |
 | `src/overview_view.rs`, `src/power_view.rs`, `src/fan_view.rs`, `src/drive_view.rs`, `src/display_view.rs`, `src/hardware_data.rs` | the tabs Overview, Power, Fans, Drives, Displays, Hardware data |
 | `.cargo/config.toml` | links the Visual C++ runtime into the exe – a fresh Windows may not have it |
@@ -212,6 +212,7 @@ What to try by hand after a change to it. ✓ tried by hand, ◐ so far only by 
 - ✓ FPS of a game in a window beside the detail window
 - ✓ Fans on the real hardware: curve, fixed, several together, names, Boost, Pump, Check. **Open:** two headers on the developer PC do
   not take their settings, probably because of the pump
+- ◐ The large chart: wheel, touchpad pinch, dragging, keys, a narrow window, drives' values
 - ◐ The smart plug or its Wi-Fi off for a minute: taskbar and fans go on
 - ◐ Too hot: the status turns red, the Toolbox gives an alarm
 - ◐ The bridge hands the fans back by itself: too hot, a command that hangs, a crash of the bridge, a device that cannot be read (only
