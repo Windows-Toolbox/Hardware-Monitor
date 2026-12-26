@@ -67,6 +67,10 @@ word of your own when you start the built exe for a try: then it stays apart fro
   `DEVPKEY_PciDevice_*`), the SATA speed (the drive's ATA identify data, `IOCTL_STORAGE_QUERY_PROPERTY`), whether a
   network adapter is connected and how fast (`GetIfTable2`); from the Nvidia driver why the clock is held back,
   the power limit and the card's link (the GPU tab's box, each round while the window is open).
+- **The displays** (`displays.rs`), also without admin rights and only read: what a display says about itself from its EDID, which Windows
+  keeps in the registry; how it runs from the display configuration (`QueryDisplayConfig`). The detail window reads them itself, on a
+  thread of its own: while the tab "Displays" is shown every 5 s (about 10 ms on the developer PC), and once for "Hardware data".
+  Nothing is sent to a display (no DDC/CI).
 - **Boards LHM does not know**: there +12 V and +5 V come as raw values ("Voltage #5" ≈ 1 V). `"conversions"` in
   `detail_window.json` turns them into "+12V"/"+5V" by board name and factor (first entry: MSI MS-7D54, the X570S
   Tomahawk); the monitor does it right after each reading, so minimum, maximum and history are in volts too.
@@ -140,6 +144,7 @@ beside the exe; the program in this repo's `dist\` reads the one of the repo.
 | `bridge/Emergency.cs`, `bridge/EmergencyTest.cs` | when the bridge takes the fans away from the program (the decision alone), and its test |
 | `src/sensors.rs`, `src/nvml.rs` | what the bridge reads and what is chosen from it; the Nvidia values straight from the driver |
 | `src/probe.rs` | PCIe link, SATA speed, network connection – from Windows, without admin rights |
+| `src/displays.rs` | the connected displays: EDID, resolution, refresh rate, HDR – from Windows, without admin rights |
 | `src/panels.rs` | the boxes above the tabs GPU (clock limit, power limit, PCIe), RAM (speed, XMP) and Motherboard (the voltages' colours) |
 | `src/fans.rs`, `src/energy.rs`, `src/plug.rs` | fan curves, "Check", pumps, the power estimate and logs, the smart plug (Modbus TCP, mDNS) |
 | `src/drive_log.rs` | the drives' wear, one entry a day (`data\drive_wear_per_day.json`), and the forecast of their life from it |
@@ -148,7 +153,7 @@ beside the exe; the program in this repo's `dist\` reads the one of the repo.
 | `src/window.rs`, `src/link.rs` | the detail window and what goes between it and the monitor |
 | `src/history.rs`, `src/chart.rs` | each value's minimum, maximum and last hour (in the monitor's memory), and its chart in the window |
 | `src/content.rs`, `detail_window.json` | which tab shows which values |
-| `src/overview_view.rs`, `src/power_view.rs`, `src/fan_view.rs`, `src/drive_view.rs`, `src/hardware_data.rs` | the tabs Overview, Power, Fans, Drives, Hardware data |
+| `src/overview_view.rs`, `src/power_view.rs`, `src/fan_view.rs`, `src/drive_view.rs`, `src/display_view.rs`, `src/hardware_data.rs` | the tabs Overview, Power, Fans, Drives, Displays, Hardware data |
 | `.cargo/config.toml` | links the Visual C++ runtime into the exe – a fresh Windows may not have it |
 | `assets/`, `tools/make_icon.py` | `i18n.json` (all texts), `icon.ico` – drawn by `make_icon.py` (Pillow) |
 
@@ -202,6 +207,7 @@ What to try by hand after a change to it. ✓ tried by hand, ◐ so far only by 
 - ✓ Taskbar numbers, status line, privacy mode in the tray menu, efficiency mode
 - ✓ The detail window: lists (select, copy, fold), minimum / maximum / last hour, Reset, size and place kept
 - ✓ Overview, CPU with the Ryzen box, GPU, RAM, Motherboard, Drives with the SMART table, Hardware data and its copy
+- ◐ Displays: a click on a value copies it, a second display plugged in or switched off, the hint about the refresh rate
 - ✓ Power: views, tiles, bars and lines, "expected", Copy table
 - ✓ FPS of a game in a window beside the detail window
 - ✓ Fans on the real hardware: curve, fixed, several together, names, Boost, Pump, Check. **Open:** two headers on the developer PC do

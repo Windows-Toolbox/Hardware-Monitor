@@ -18,6 +18,8 @@ mod chart;
 mod content;
 mod data_files;
 mod device_names;
+mod display_view;
+mod displays;
 mod drive_log;
 mod drive_view;
 mod energy;

@@ -22,7 +22,7 @@ pub const ARGUMENT: &str = "--window";
 pub struct Want {
     /// "list" (values of `devices`), "overview" (the tiles: values of `devices` and the drives' health), "power",
     /// "fans", "health" (the drives' health and their values), "hardware_data" (only the drives' health, for their
-    /// fields), or "" (nothing: minimized).
+    /// fields), "displays" (nothing: the window reads them itself), or "" (nothing: minimized).
     pub view: String,
     /// For "list" and "overview": the devices – `None` = all ("all" tab).
     #[serde(default)]
