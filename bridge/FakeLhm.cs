@@ -4,7 +4,8 @@
 //
 // HM_FAKE names a folder. In log.txt there it writes what is done to the fans and when it is closed, one line each; a device
 // cannot be read while there is a file with its id as name (_ for /). While there is a file "busy", another program holds the fan
-// chip's bus ("held" is there as long as it really does). While there is a file "stuck", no fan can be handed back.
+// chip's bus ("held" is there as long as it really does). While there is a file "stuck", no fan can be handed back. With a file
+// "card" there is a graphics card; without it looking for one fails.
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -16,7 +17,7 @@ using System.Threading;
 
 namespace LibreHardwareMonitor.Hardware
 {
-    public enum HardwareType { Motherboard, SuperIO, Cpu, GpuNvidia, GpuAmd, GpuIntel, Storage, Network, Psu }
+    public enum HardwareType { Motherboard, SuperIO, Cpu, GpuNvidia, GpuAmd, GpuIntel, Storage, Network, Psu, Cooler }
     public enum SensorType { Temperature, Fan, Control, Data }
     public enum ControlMode { Undefined, Software, Default }
 
@@ -111,10 +112,10 @@ namespace LibreHardwareMonitor.Hardware
     class Fan : IControl
     {
         readonly Sensor sensor;
-        readonly float max;
-        public Fan(Sensor sensor, float max) { this.sensor = sensor; this.max = max; }
+        readonly float min, max;
+        public Fan(Sensor sensor, float min, float max) { this.sensor = sensor; this.min = min; this.max = max; }
         public ControlMode ControlMode { get; private set; }
-        public float MinSoftwareValue { get { return 0; } }
+        public float MinSoftwareValue { get { return min; } }
         public float MaxSoftwareValue { get { return max; } }
         public ISensor Sensor { get { return sensor; } }
 
@@ -227,8 +228,39 @@ namespace LibreHardwareMonitor.Hardware
             }
         }
 
-        // Looking for the graphics cards fails.
-        public bool IsGpuEnabled { get { return false; } set { throw new DllNotFoundException("no driver"); } }
+        // Looking for the graphics cards fails, or there is one, whose driver lets its fan go down to 20 %.
+        public bool IsGpuEnabled
+        {
+            get { return false; }
+            set
+            {
+                if (!Lab.Is("card")) throw new DllNotFoundException("no driver");
+                var card = new Device("/gpu-nvidia/0", HardwareType.GpuNvidia, "Pretend graphics card");
+                card.List.Add(new Sensor("/gpu-nvidia/0/temperature/0", SensorType.Temperature, "GPU Core", 45));
+                var fan = new Sensor("/gpu-nvidia/0/control/0", SensorType.Control, "GPU Fan", 30);
+                fan.Control = new Fan(fan, 20, 100);
+                card.List.Add(fan);
+                Add(card);
+            }
+        }
+
+        // A cooler on USB: a fan without a minimum, one that cannot do more than 25 %, and one with a higher minimum.
+        public bool IsControllerEnabled
+        {
+            get { return false; }
+            set
+            {
+                var cooler = new Device("/cooler/0", HardwareType.Cooler, "Pretend cooler");
+                float[] min = { 0, 0, 45 }, max = { 100, 25, 100 };
+                for (int i = 0; i < 3; i++)
+                {
+                    var fan = new Sensor("/cooler/0/control/" + i, SensorType.Control, "Fan #" + (i + 1), 30);
+                    fan.Control = new Fan(fan, min[i], max[i]);
+                    cooler.List.Add(fan);
+                }
+                Add(cooler);
+            }
+        }
 
         // Two fans, and one whose upper limit is not a number.
         public bool IsMotherboardEnabled
@@ -241,7 +273,7 @@ namespace LibreHardwareMonitor.Hardware
                 for (int i = 0; i < 3; i++)
                 {
                     var fan = new Sensor("/lpc/0/control/" + i, SensorType.Control, "Fan Control #" + (i + 1), 30);
-                    fan.Control = new Fan(fan, i == 2 ? float.NaN : 100);
+                    fan.Control = new Fan(fan, 0, i == 2 ? float.NaN : 100);
                     chip.List.Add(fan);
                 }
                 board.Sub = new IHardware[] { chip };

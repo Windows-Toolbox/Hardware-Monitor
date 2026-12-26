@@ -1,5 +1,21 @@
 # Changelog
 
+## 2.1.0
+
+After the update click **Set up** once more: this version brings a new bridge, and until then no values are read.
+
+- **Displays:** a tab of its own with maker, model, size, resolution, refresh rate, HDR and more of every connected display – and a hint
+  when a higher refresh rate is possible. They stand in “Hardware data” and its copy as well.
+- **Names for devices:** in “Hardware data” every device can be given a name (right click or F2), for example the ones that are only called
+  “USB device”.
+- **Charts to look into:** a click into the chart of a value opens it large. Zoom with the mouse wheel, drag to move, double-click for
+  the whole hour – with minimum, maximum and average of what you see. The values in the tab “Drives” have a chart now, too.
+- **A better forecast of the power consumption:** weekdays and weekends apart, and with the usual course of the day. With only a few days
+  logged it is calculated as before.
+- **No fan on the motherboard runs below 30 %** any more. Curves with lower values are raised to it; only Auto lets a fan stand still.
+- After an update of the Nvidia driver the GPU's temperature comes back by itself.
+- The files in the folder `data` have names that say what is in them. The ones you have are taken over.
+
 ## 2.0.0
 
 The first version made for everybody.

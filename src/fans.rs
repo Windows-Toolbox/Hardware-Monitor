@@ -17,6 +17,9 @@
 //!   - Hysteresis: a fan only slows down again once the temperature has dropped HYSTERESIS °C below the value at
 //!     which it was last sped up – otherwise it would hum up and down with every degree. Only on a curve, and only
 //!     while its settings stay the same: a value the user sets (fixed, or a changed curve) counts at once.
+//!   - No fan runs slower than the minimum the bridge tells (`FanItem::minimum`): 30 % for the motherboard's headers, which the
+//!     bridge itself keeps to whatever it is asked (`Least` in LhmBridge.cs), its driver's for a graphics card. Saved settings below
+//!     it stay as they are and are raised when they are applied. A fan stands still only in Auto, if the BIOS or the card wants it.
 //!   - A header marked as pump never runs below PUMP_MIN while the monitor drives it, is left out of "Check", and
 //!     `PumpWatch` notices when it stops.
 //!
@@ -62,6 +65,7 @@ pub struct FanItem {
     pub control_ids: Vec<String>,
     /// The speed sensors (RPM, for the window).
     pub fan_ids: Vec<String>,
+    /// The slowest speed the bridge sets.
     pub minimum: f64,
     pub maximum: f64,
 }
@@ -78,7 +82,7 @@ pub struct Config {
 impl Config {
     /// Quieter than most factory curves, 100 % before it gets critical.
     pub fn default_for(kind: &str) -> Config {
-        let curve = if kind == "gpu" { vec![[40, 30], [60, 40], [70, 55], [78, 75], [83, 100]] } else { vec![[40, 25], [60, 35], [70, 50], [80, 75], [88, 100]] };
+        let curve = if kind == "gpu" { vec![[40, 30], [60, 40], [70, 55], [78, 75], [83, 100]] } else { vec![[40, 30], [60, 35], [70, 50], [80, 75], [88, 100]] };
         Config { mode: "auto".into(), source: if kind == "gpu" { "gpu" } else { "cpu" }.into(), curve, fixed: 50 }
     }
 
@@ -269,7 +273,7 @@ impl Controller {
         }
     }
 
-    /// The lowest a header may get: what the hardware allows, for a pump at least PUMP_MIN.
+    /// The lowest a fan may get: what the bridge allows, for a pump at least PUMP_MIN.
     fn floor(&self, item: &FanItem) -> f64 {
         if self.pumps.contains(&item.id) { item.minimum.max(PUMP_MIN) } else { item.minimum }
     }
@@ -684,7 +688,7 @@ mod tests {
     }
 
     fn header(n: u32) -> FanItem {
-        FanItem { id: format!("/lpc/c/{n}"), kind: "case".into(), name: format!("Fan #{n}"), control_ids: vec![format!("/lpc/c/{n}")], fan_ids: vec![format!("/lpc/f/{n}")], minimum: 0.0, maximum: 100.0 }
+        FanItem { id: format!("/lpc/c/{n}"), kind: "case".into(), name: format!("Fan #{n}"), control_ids: vec![format!("/lpc/c/{n}")], fan_ids: vec![format!("/lpc/f/{n}")], minimum: 30.0, maximum: 100.0 }
     }
 
     #[test]
@@ -722,6 +726,23 @@ mod tests {
         let r = |high: f64, low: f64| CheckResult { high: Some(high), low: Some(low) }.verdict();
         assert_eq!((r(1100.0, 1090.0), r(0.0, 0.0), r(2600.0, 1200.0)), ("fixed", "still", "follows"));
         assert_eq!(CheckResult { high: None, low: None }.verdict(), "unknown");
+    }
+
+    #[test]
+    fn a_header_never_below_30_percent_and_its_settings_stay() {
+        assert!(include_str!("../bridge/LhmBridge.cs").contains("const float Slowest = 30;"), "the default curve below fits the bridge");
+        assert!(Config::default_for("case").curve.iter().all(|p| p[1] >= 30));
+        let mut c = Controller { items: vec![header(1), header(2)], ..Default::default() };
+        let (mut fake, mut cfg) = (Fake::default(), Map::new());
+        cfg.insert("/lpc/c/1".into(), json!({"mode": "fixed", "fixed": 0}));
+        cfg.insert("/lpc/c/2".into(), json!({"mode": "curve", "source": "cpu", "curve": [[40, 10], [60, 50]]}));
+        assert_eq!(Config::from_settings("case", cfg.get("/lpc/c/2")).curve, [[40, 10], [60, 50]]);
+        let t0 = Instant::now();
+        c.apply(&mut fake, &cfg, (Some(40.0), None), (90.0, 83.0), t0);
+        assert_eq!(fake.set.iter().map(|s| s.1).collect::<Vec<_>>(), [30.0, 30.0]);
+        // The curve is raised to the limit, not moved: 40 % at 55 °C, as saved.
+        c.apply(&mut fake, &cfg, (Some(55.0), None), (90.0, 83.0), t0 + INTERVAL);
+        assert_eq!((fake.set.len(), fake.set[2].1), (3, 40.0));
     }
 
     #[test]

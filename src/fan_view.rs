@@ -17,7 +17,9 @@
 //! Curve editor: x = temperature 20–100 °C, y = fan speed 0–100 %. Drag a point to move it (it stays between its
 //! neighbors), double-click on an empty spot to add one (at most `fans::MAX_POINTS`), right-click a point to remove
 //! it (at least 2 stay). A vertical line marks the current temperature with the speed the fan gets right now; from
-//! the red limit of the traffic light on the fan always runs at 100 % (shaded red).
+//! the red limit of the traffic light on the fan always runs at 100 % (shaded red). Shaded grey: slower than the fan may run
+//! (`FanView::floor`). The curve is drawn as the fan follows it, so points saved below that stand on the limit – they are
+//! saved as they were until the user moves them.
 //! A change goes to the monitor at once (`ToMonitor::Fan`): it saves it and its controller applies it.
 
 use std::collections::{HashMap, HashSet};
@@ -152,7 +154,8 @@ fn hot_limit(state: &State, source: &str) -> i64 {
     }) as i64
 }
 
-fn mode_text(fan: &Fan, cfg: &Config) -> String {
+/// `floor`: the slowest the fan runs – a fixed speed saved below it is said as the fan gets it.
+fn mode_text(fan: &Fan, cfg: &Config, floor: f64) -> String {
     if fan.note.as_deref() == Some("boost") {
         return t!("fans.state.boost");
     }
@@ -172,7 +175,7 @@ fn mode_text(fan: &Fan, cfg: &Config) -> String {
     let text = if cfg.mode == "curve" {
         format!("{} · {}", t!("fans.mode.curve"), t!(&format!("fans.source.{}", cfg.source)))
     } else {
-        format!("{} {} %", t!("fans.mode.fixed"), cfg.fixed)
+        format!("{} {} %", t!("fans.mode.fixed"), cfg.fixed.max(floor as i64))
     };
     match note {
         Some(n) => format!("{text} – {n}"),
@@ -209,6 +212,11 @@ impl FanView {
                 Some((on, t)) if t.elapsed() < EDIT_WAIT => *on,
                 _ => fan.pump,
             }
+    }
+
+    /// The slowest this fan runs while it is controlled, as in `fans::Controller`.
+    fn floor(&self, fan: &Fan) -> f64 {
+        if self.is_pump(fan) { fan.minimum.max(fans::PUMP_MIN) } else { fan.minimum }
     }
 
     /// A check runs (or was just asked for).
@@ -601,7 +609,7 @@ impl FanView {
         } else {
             ui::muted(ui)
         };
-        let mode = mode_text(fan, &cfg);
+        let mode = mode_text(fan, &cfg, self.floor(fan));
         painter.text(egui::pos2(cols.mode, y), Align2::LEFT_CENTER, &mode, FontId::proportional(12.0), mode_color);
         words.extend([control, mode]);
         says(ui, &resp, selected, &if given.is_empty() { fan.name.clone() } else { format!("{given} ({})", fan.name) }, &words.join(", "));
@@ -813,7 +821,13 @@ impl FanView {
             "fixed" => {
                 ui.add_space(12.0);
                 ui.spacing_mut().slider_width = (ui.available_width() - 80.0).max(100.0);
-                let r = ui.add(egui::Slider::new(&mut cfg.fixed, 0..=100).suffix(" %"));
+                // From the limit on. A value saved below it shows as the limit, and stays saved until this one is moved.
+                let least = (self.floor(fan).ceil() as i64).min(100);
+                let mut shown = cfg.fixed.max(least);
+                let r = ui.add(egui::Slider::new(&mut shown, least..=100).suffix(" %"));
+                if r.changed() {
+                    cfg.fixed = shown;
+                }
                 if r.hovered() {
                     out.footer = Some(t!("fans.mode.fixed.help"));
                 }
@@ -838,7 +852,7 @@ impl FanView {
             ui.add(egui::Label::new(RichText::new(t!("fans.pump.floor", pct = format!("{:.0}", fans::PUMP_MIN.max(fan.minimum)))).size(12.0).color(ui::muted(ui))).wrap());
         } else if fan.minimum > 0.0 && cfg.mode != "auto" {
             ui.add_space(4.0);
-            let id = if fan.kind == "gpu" { "fans.minimum.gpu" } else { "fans.minimum" };
+            let id = if fan.kind == "gpu" { "fans.minimum.gpu" } else { "fans.minimum.board" };
             ui.add(egui::Label::new(RichText::new(t!(id, pct = format!("{:.0}", fan.minimum))).size(12.0).color(ui::muted(ui))).wrap());
         }
         if let Some(e) = &mut self.edit {
@@ -854,7 +868,8 @@ impl FanView {
         let mut send = false;
         // Below the chart: the live line and "Default curve".
         let below = 30.0;
-        let note = if fan.minimum > 0.0 || self.is_pump(fan) { 40.0 } else { 0.0 };
+        let floor = self.floor(fan);
+        let note = if floor > 0.0 { 40.0 } else { 0.0 };
         let size = egui::vec2(ui.available_width(), (ui.available_height() - below - note).max(CURVE_MIN));
         let (rect, resp) = ui.allocate_exact_size(size, Sense::click_and_drag());
         let painter = ui.painter_at(rect);
@@ -889,16 +904,18 @@ impl FanView {
                 painter.text(egui::pos2(plot.left - 6.0, y), Align2::RIGHT_CENTER, format!("{pct} %"), font.clone(), muted);
             }
         }
-        if fan.minimum > 0.0 {
+        if floor > 0.0 {
             // The fan does not go below this.
-            let y = plot.to_xy(T_MIN as f64, fan.minimum).y;
+            let y = plot.to_xy(T_MIN as f64, floor).y;
+            painter.rect_filled(egui::Rect::from_min_max(egui::pos2(plot.left, y), egui::pos2(plot.left + plot.width, bottom)), 0.0, muted.gamma_multiply(0.12));
             painter.line_segment([egui::pos2(plot.left, y), egui::pos2(plot.left + plot.width, y)], Stroke::new(1.0, muted));
         }
 
         // Dragging, adding, removing.
         let pointer = resp.hover_pos();
+        let least = (floor.ceil() as i64).min(100);
         let point_at = |p: egui::Pos2, curve: &[[i64; 2]]| curve.iter().position(|&[t, c]| {
-            let q = plot.to_xy(t as f64, c as f64);
+            let q = plot.to_xy(t as f64, (c as f64).max(floor));
             (q.x - p.x).abs() <= 10.0 && (q.y - p.y).abs() <= 10.0
         });
         if resp.drag_started() {
@@ -910,7 +927,7 @@ impl FanView {
                 // It stays between its neighbors, at least 1 °C apart.
                 let low = if i > 0 { cfg.curve[i - 1][0] + 1 } else { T_MIN };
                 let high = if i + 1 < cfg.curve.len() { cfg.curve[i + 1][0] - 1 } else { T_MAX };
-                cfg.curve[i] = [temp.clamp(low, high.max(low)), pct];
+                cfg.curve[i] = [temp.clamp(low, high.max(low)), pct.max(least)];
                 self.edited = Some(Instant::now());
             }
         }
@@ -923,7 +940,8 @@ impl FanView {
             && point_at(p, &cfg.curve).is_none()
             && cfg.curve.len() < fans::MAX_POINTS
         {
-            let new = plot.from_xy(p);
+            let [temp, pct] = plot.from_xy(p);
+            let new = [temp, pct.max(least)];
             if !cfg.curve.iter().any(|q| q[0] == new[0]) {
                 cfg.curve.push(new);
                 cfg.curve.sort();
@@ -938,17 +956,15 @@ impl FanView {
             send = true;
         }
 
-        // The curve: flat before the first and after the last point.
-        let mut line = vec![plot.to_xy(T_MIN as f64, cfg.curve[0][1] as f64)];
-        line.extend(cfg.curve.iter().map(|&[t, c]| plot.to_xy(t as f64, c as f64)));
-        line.push(plot.to_xy(T_MAX as f64, cfg.curve[cfg.curve.len() - 1][1] as f64));
+        // The curve, as the fan follows it: flat before the first and after the last point, and along the limit.
+        let line: Vec<egui::Pos2> = followed(&cfg.curve, floor).into_iter().map(|[t, c]| plot.to_xy(t, c)).collect();
         painter.add(egui::Shape::line(line, Stroke::new(2.0, accent)));
 
         // Live: the current temperature and what the fan gets now.
         let temp = temperature(state, &cfg.source);
         let live = match temp {
             Some(temp) => {
-                let pct = if temp >= hot as f64 { 100.0 } else { fans::curve_value(&cfg.curve, temp) }.clamp(fan.minimum, fan.maximum.max(fan.minimum));
+                let pct = if temp >= hot as f64 { 100.0 } else { fans::curve_value(&cfg.curve, temp) }.clamp(floor, fan.maximum.max(floor));
                 let at = plot.to_xy(temp.clamp(T_MIN as f64, T_MAX as f64), pct);
                 painter.line_segment([egui::pos2(at.x, plot.top), egui::pos2(at.x, bottom)], Stroke::new(1.0, muted));
                 painter.circle(at, 4.0, ui.visuals().strong_text_color(), Stroke::new(2.0, ui.visuals().extreme_bg_color));
@@ -962,12 +978,12 @@ impl FanView {
         };
         for (i, &[t, c]) in cfg.curve.iter().enumerate() {
             let color = if hot_point == Some(i) { ui.visuals().strong_text_color() } else { shade(accent, 0.85) };
-            painter.circle(plot.to_xy(t as f64, c as f64), 5.0, color, Stroke::new(2.0, ui.visuals().extreme_bg_color));
+            painter.circle(plot.to_xy(t as f64, (c as f64).max(floor)), 5.0, color, Stroke::new(2.0, ui.visuals().extreme_bg_color));
         }
         if let Some(i) = hot_point {
             ui.ctx().set_cursor_icon(if self.drag.is_some() { egui::CursorIcon::Grabbing } else { egui::CursorIcon::Grab });
             let [t, c] = cfg.curve[i];
-            out.footer = Some(t!("fans.point.help", temp = t, pct = c));
+            out.footer = Some(t!("fans.point.help", temp = t, pct = c.max(least)));
         } else if resp.hovered() {
             out.footer = Some(t!("fans.editor.help"));
         }
@@ -988,6 +1004,26 @@ impl FanView {
         });
         send
     }
+}
+
+/// The corners of a curve from T_MIN to T_MAX for a fan that does not run slower than `floor`: what lies below is raised to
+/// it, so where the curve crosses the limit there is one more corner.
+fn followed(curve: &[[i64; 2]], floor: f64) -> Vec<[f64; 2]> {
+    let mut points: Vec<[f64; 2]> = curve.iter().map(|&[t, c]| [t as f64, c as f64]).collect();
+    let (Some(first), Some(last)) = (points.first().copied(), points.last().copied()) else { return vec![] };
+    points.insert(0, [T_MIN as f64, first[1]]);
+    points.push([T_MAX as f64, last[1]]);
+    let mut line: Vec<[f64; 2]> = vec![];
+    for (i, &[t, c]) in points.iter().enumerate() {
+        if i > 0 {
+            let [t0, c0] = points[i - 1];
+            if (c0 < floor) != (c < floor) && c != floor && c0 != floor {
+                line.push([t0 + (t - t0) * (floor - c0) / (c - c0), floor]);
+            }
+        }
+        line.push([t, c.max(floor)]);
+    }
+    line
 }
 
 /// Where the list's columns stand (right edges of speed and control, left edge of the mode).
@@ -1057,5 +1093,84 @@ mod tests {
             draw(&mut screen, vec![]);
             assert_eq!(rows(&screen).len(), count, "{action:?}");
         }
+    }
+
+    #[test]
+    fn a_curve_below_the_limit_is_drawn_as_the_fan_follows_it() {
+        // Rises through 30 % at 50 °C, not from the raised point on.
+        assert_eq!(followed(&[[40, 10], [60, 50]], 30.0), [[20.0, 30.0], [40.0, 30.0], [50.0, 30.0], [60.0, 50.0], [100.0, 50.0]]);
+        assert_eq!(followed(&[[40, 50], [60, 30], [80, 0]], 30.0), [[20.0, 50.0], [40.0, 50.0], [60.0, 30.0], [80.0, 30.0], [100.0, 30.0]]);
+        for t in 20..=100 {
+            // The same as what the controller sets, everywhere.
+            let (curve, t) = ([[30, 80], [50, 0], [51, 100], [90, 20]], t as f64);
+            let line = followed(&curve, 30.0);
+            let w = line.windows(2).find(|w| w[0][0] <= t && t <= w[1][0]).unwrap();
+            let drawn = if w[1][0] == w[0][0] { w[0][1] } else { w[0][1] + (w[1][1] - w[0][1]) * (t - w[0][0]) / (w[1][0] - w[0][0]) };
+            assert!((drawn - fans::curve_value(&curve, t).max(30.0)).abs() < 1e-9, "{t}");
+        }
+    }
+
+    /// A header does not run below 30 %: the slider starts there and a sentence says so. A lower value from before stays saved
+    /// until the user sets another one.
+    #[test]
+    fn a_fixed_speed_saved_below_the_limit_stays_until_it_is_changed() {
+        kit::texts!();
+        kit::i18n::set_language("en");
+        let mut header = Fan { minimum: 30.0, config: Some(json!({"mode": "fixed", "source": "cpu", "curve": [[40, 10], [80, 90]], "fixed": 10})), ..fan(1, "") };
+        let sensors = vec![sensor("f1", 900.0), sensor("c1", 30.0)];
+        let hardware: Hardware = serde_json::from_value(json!({"id": "b", "type": "Motherboard", "name": "B", "sensors": sensors})).unwrap();
+        let (mut screen, mut view) = (Screen::new(), FanView { group: Some(Group::Board), ..Default::default() });
+        let mut draw = |screen: &mut Screen, header: &Fan, events| {
+            let state = State { hardware: Some(vec![hardware.clone()]), fans: vec![header.clone()], ..Default::default() };
+            let mut out = ViewOut::default();
+            screen.draw(events, |ui| view.show(ui, &state, true, &mut out));
+            out.send
+        };
+        for _ in 0..3 {
+            assert!(draw(&mut screen, &header, vec![]).is_empty(), "looking changes nothing");
+        }
+        assert_eq!(screen.all(Role::ListBoxOption), [("Fan #1".to_string(), "900 RPM, 30 %, Fixed 30 %".to_string())]);
+        let sentence = |screen: &Screen, part: &str| screen.all(Role::Label).iter().any(|(t, _)| t.contains(part));
+        assert!(sentence(&screen, "never run below 30 %") && sentence(&screen, "Only with Auto"));
+        // Another mode takes the saved values along as they are.
+        let events = screen.ask("Curve", Action::Click);
+        let mut sent = draw(&mut screen, &header, events);
+        sent.extend(draw(&mut screen, &header, vec![]));
+        let [ToMonitor::Fan { config, .. }] = &sent[..] else { panic!("{sent:?}") };
+        assert_eq!((&config["mode"], &config["fixed"], &config["curve"]), (&json!("curve"), &json!(10), &json!([[40, 10], [80, 90]])));
+        // A pump has its own limit and its own sentence.
+        header.pump = true;
+        draw(&mut screen, &header, vec![]);
+        assert!(sentence(&screen, "never below 60 %") && !sentence(&screen, "Only with Auto"));
+    }
+
+    /// Points saved below the limit stand on it. Dragging one saves it at the limit at the lowest, and leaves the others alone.
+    #[test]
+    fn dragging_a_point_stops_at_the_limit() {
+        kit::texts!();
+        let header = Fan { minimum: 30.0, ..fan(1, "") };
+        let mut cfg = Config { curve: vec![[40, 5], [60, 10], [80, 90]], ..Config::default_for("case") };
+        let (mut screen, mut view, state) = (Screen::new(), FanView::default(), State::default());
+        let mut area = egui::Rect::NOTHING;
+        let mut draw = |cfg: &mut Config, events| {
+            let mut sent = false;
+            screen.draw(events, |ui| {
+                area = ui.available_rect_before_wrap();
+                sent = view.curve(ui, &state, &header, cfg, &mut ViewOut::default());
+            });
+            (sent, area)
+        };
+        let (_, area) = draw(&mut cfg, vec![]);
+        // As `curve` lays it out: 30 below the chart for the live line, 40 for the sentence.
+        let plot = Plot { left: area.min.x + 44.0, top: area.min.y + 10.0, width: area.width() - 64.0, height: area.height() - 70.0 - 32.0 };
+        let button = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        // Taken where it is drawn, at 30 %, and pulled to the right and down to 10 %.
+        let (from, to) = (plot.to_xy(60.0, 30.0), plot.to_xy(65.0, 10.0));
+        draw(&mut cfg, vec![egui::Event::PointerMoved(from)]);
+        draw(&mut cfg, vec![button(from, true)]);
+        draw(&mut cfg, vec![egui::Event::PointerMoved(from + egui::vec2(10.0, 10.0))]);
+        draw(&mut cfg, vec![egui::Event::PointerMoved(to)]);
+        assert!(draw(&mut cfg, vec![button(to, false)]).0, "sent when let go");
+        assert_eq!(cfg.curve, [[40, 5], [65, 30], [80, 90]]);
     }
 }

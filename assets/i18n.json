@@ -815,13 +815,29 @@
     "de": "Die Linie: die letzten 2 Minuten.",
     "en": "The line: the last 2 minutes."
   },
-  "power.forecast": {
+  "power.forecast.usual": {
+    "de": "Erwartet ≈ {energy} · {cost}",
+    "en": "Expected ≈ {energy} · {cost}"
+  },
+  "power.forecast.pace": {
     "de": "Hochgerechnet ≈ {energy} · {cost}",
     "en": "At this pace ≈ {energy} · {cost}"
   },
-  "power.help.forecast": {
-    "de": "Hochgerechnet: der Durchschnitt pro Tag seit dem ersten Tag mit Werten in diesem Monat, mal die Tage des Monats – grob, aber früh im Monat schon ein Gefühl für die Rechnung.",
-    "en": "At this pace: the average per day since the first day with values this month, times the month's days – rough, but early in the month already a feel for the bill."
+  "power.help.forecast.usual": {
+    "de": "Am Ende des Monats erwartet: das bisher Verbrauchte, der Rest von heute und für jeden weiteren Tag so viel, wie solche Tage in den letzten 8 Wochen meist brauchten – Werktage und Wochenenden getrennt; besonders hohe und niedrige Tage zählen nicht mit.",
+    "en": "Expected by the end of the month: what is used so far, the rest of today, and for every day left what such days mostly used in the last 8 weeks – weekdays and weekends apart; unusually high and low days do not count."
+  },
+  "power.help.expected.day.usual": {
+    "de": "Heute erwartet: das bisher Verbrauchte und dazu, was solche Tage in den letzten 8 Wochen in den Stunden bis Mitternacht meist noch brauchten – Werktage und Wochenenden getrennt; besonders hohe und niedrige Tage zählen nicht mit.",
+    "en": "Expected today: what is used so far, plus what such days in the last 8 weeks mostly still used in the hours until midnight – weekdays and weekends apart; unusually high and low days do not count."
+  },
+  "power.help.expected.day.pace": {
+    "de": "Heute erwartet: der Durchschnitt der fertigen Tage im Diagramm. Sind mindestens 3 fertige Werktage oder 3 Wochenendtage aufgezeichnet – je nachdem, was heute ist –, zählt der übliche Verlauf solcher Tage.",
+    "en": "Expected today: the average of the finished days in the chart. Once at least 3 finished weekdays or 3 weekend days are logged – whichever today is – the usual course of such days counts."
+  },
+  "power.help.forecast.pace": {
+    "de": "Hochgerechnet: der Durchschnitt pro Tag seit dem ersten Tag mit Werten in diesem Monat, mal die Tage des Monats – grob, aber früh im Monat schon ein Gefühl für die Rechnung. Genauer wird es, sobald genug Werktage und Wochenenden aufgezeichnet sind.",
+    "en": "At this pace: the average per day since the first day with values this month, times the month's days – rough, but early in the month already a feel for the bill. It gets more exact once enough weekdays and weekends are logged."
   },
   "power.note.both": {
     "de": "Aufgezeichnet seit {since}: CPU + Grafikkarte von ihren Sensoren, alles andere von der Steckdose (aus ihrem Zähler – lief der Hardware Monitor nicht, ist ihre Energie gleichmäßig auf jene Stunden verteilt). Wo sie nicht maß: der übrige PC geschätzt.",
@@ -842,6 +858,22 @@
   "power.legend.expected": {
     "de": "erwartet",
     "en": "expected"
+  },
+  "power.legend.expected.day.usual": {
+    "de": "heute noch erwartet, wie an solchen Tagen üblich",
+    "en": "still expected today, as usual on such days"
+  },
+  "power.legend.expected.day.pace": {
+    "de": "heute noch erwartet, bis zum Durchschnitt der Tage",
+    "en": "still expected today, up to the average of the days"
+  },
+  "power.legend.expected.month.usual": {
+    "de": "diesen Monat noch erwartet, wie an solchen Tagen üblich",
+    "en": "still expected this month, as usual on such days"
+  },
+  "power.legend.expected.month.pace": {
+    "de": "diesen Monat noch erwartet, beim bisherigen Durchschnitt pro Tag",
+    "en": "still expected this month, at the average per day so far"
   },
   "power.legend.total": {
     "de": "gesamt",
@@ -1019,9 +1051,9 @@
     "de": "Einen Punkt ziehen zum Verschieben, Doppelklick fügt einen hinzu, Rechtsklick auf einen Punkt entfernt ihn. Änderungen gelten sofort.",
     "en": "Drag a point to move it, double-click to add one, right-click a point to remove it. Changes apply right away."
   },
-  "fans.minimum": {
-    "de": "Dieser Lüfter läuft nicht langsamer als {pct} %, solange er gesteuert wird (als Linie im Diagramm).",
-    "en": "This fan does not run slower than {pct} % while it is controlled (shown as a line in the chart)."
+  "fans.minimum.board": {
+    "de": "Lüfter am Mainboard laufen hier nie unter {pct} %, auch wenn Kurve oder fester Wert niedriger gespeichert sind. Ganz stehen bleiben kann ein Lüfter nur mit Auto – dann entscheidet das BIOS.",
+    "en": "Fans on the motherboard never run below {pct} % here, even if the curve or the fixed value is saved lower. Only with Auto can a fan stand still – then the BIOS decides."
   },
   "fans.minimum.gpu": {
     "de": "Die Grafikkarte erlaubt gesteuert nicht weniger als {pct} % (Linie im Diagramm). In Auto kann sie ihre Lüfter im Leerlauf ganz anhalten (0 RPM) – im Leerlauf meist leiser als jede Kurve.",

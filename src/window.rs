@@ -1768,7 +1768,7 @@ mod tests {
     }
 
     /// A click of the mouse, and the frames after it.
-    fn click(w: &mut Window, pos: egui::Pos2) {
+    fn click(w: &mut BigChart, pos: egui::Pos2) {
         let button = |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
         w.draw(vec![egui::Event::PointerMoved(pos)]);
         w.draw(vec![button(true), button(false)]);
@@ -1777,14 +1777,14 @@ mod tests {
     }
 
     /// The middle of the widget with this name.
-    fn middle(w: &Window, name: &str) -> egui::Pos2 {
+    fn middle(w: &BigChart, name: &str) -> egui::Pos2 {
         let r = w.screen.named(name).bounds().unwrap();
         egui::pos2((r.x0 + r.x1) as f32 / 2.0, (r.y0 + r.y1) as f32 / 2.0)
     }
 
     /// The window with a pipe of its own to a pretend monitor, drawn off screen: the RAM tab with one value and its
     /// last hour.
-    struct Window {
+    struct BigChart {
         app: App,
         screen: testing::Screen,
         _server: ipc::Server,
@@ -1792,8 +1792,8 @@ mod tests {
 
     const LOAD: &str = "/ram/load/0";
 
-    impl Window {
-        fn new(name: &str) -> Window {
+    impl BigChart {
+        fn new(name: &str) -> BigChart {
             kit::texts!();
             kit::i18n::set_language("en");
             let pipe = format!("hm_chart_test_{}_{name}", std::process::id());
@@ -1813,7 +1813,7 @@ mod tests {
             let history = vec![Series { id: LOAD.into(), step: 2, end, values: (0..1800).map(|i| Some((i % 50) as f32)).collect() }];
             let answers = content::want(&app.content.tabs[app.tab]);
             lock(&app.shared).state = Some(State { hardware: Some(reading.hardware), answers, history, started: end - 4000, ..Default::default() });
-            let mut window = Window { app, screen: testing::Screen::new(), _server: server };
+            let mut window = BigChart { app, screen: testing::Screen::new(), _server: server };
             // (The box above the values would read the hardware data through the bridge.)
             window.app.hw = Some(HardwareData { data: vec![], computer: String::new(), speed: None });
             window.draw(vec![]);
@@ -1822,7 +1822,7 @@ mod tests {
         }
 
         fn draw(&mut self, events: Vec<egui::Event>) {
-            let Window { app, screen, .. } = self;
+            let BigChart { app, screen, .. } = self;
             let mut frame = eframe::Frame::_new_kittest();
             screen.draw(events, |ui| eframe::App::ui(app, ui, &mut frame));
         }
@@ -1861,7 +1861,7 @@ mod tests {
 
     #[test]
     fn a_small_chart_opens_large_and_esc_closes_only_that() {
-        let mut w = Window::new("esc");
+        let mut w = BigChart::new("esc");
         w.open();
         assert_eq!(w.app.selected.len(), 1, "the row is selected");
         assert!(w.has(egui::Role::Button, "Close the large chart"));
@@ -1876,7 +1876,7 @@ mod tests {
 
     #[test]
     fn the_close_button_and_another_tab_close_the_large_chart() {
-        let mut w = Window::new("x");
+        let mut w = BigChart::new("x");
         w.open();
         w.press("Close the large chart");
         assert!(w.app.big.is_none());
@@ -1889,7 +1889,7 @@ mod tests {
 
     #[test]
     fn wheel_keys_and_a_double_click_zoom_the_large_chart() {
-        let mut w = Window::new("zoom");
+        let mut w = BigChart::new("zoom");
         w.open();
         let all = w.shown_times();
         // The wheel over the middle of the chart, away from "now".
@@ -1928,7 +1928,7 @@ mod tests {
 
     #[test]
     fn a_value_that_vanishes_and_the_smallest_window() {
-        let mut w = Window::new("gone");
+        let mut w = BigChart::new("gone");
         w.open();
         for size in [egui::vec2(320.0, 240.0), egui::vec2(120.0, 60.0), egui::vec2(1.0, 1.0), egui::vec2(560.0, 640.0)] {
             w.screen.size = size;
@@ -1955,7 +1955,7 @@ mod tests {
 
     #[test]
     fn a_click_into_the_small_chart_and_dragging_the_large_one() {
-        let mut w = Window::new("mouse");
+        let mut w = BigChart::new("mouse");
         w.press("In use");
         let at = middle(&w, "Show In use large");
         click(&mut w, at);
@@ -1987,7 +1987,7 @@ mod tests {
 
     #[test]
     fn the_overview_and_the_drives_open_the_large_chart_too() {
-        let mut w = Window::new("drives");
+        let mut w = BigChart::new("drives");
         let temp = "/nvme/0/temperature/0";
         let reading = crate::sensors::Reading::parse(&serde_json::json!({"hardware": [
             {"id": "/nvme/0", "type": "Storage", "name": "Example SSD", "parent": null, "sensors": [

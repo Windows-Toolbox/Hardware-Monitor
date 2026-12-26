@@ -30,7 +30,9 @@ kit is used instead.
 `cargo test` runs the unit tests, also the bridge's in C#, compiled with the csc.exe of Windows into a temporary folder: its decision
 about the heat (`bridge\EmergencyTest.cs`), and the bridge itself with a pretend LibreHardwareMonitor (`bridge\FakeLhm.cs`), whose devices
 fail in every way the bridge must stand. That one touches no hardware, needs no admin rights and has names of its own (pipe, FPS
-session, the fan chip's mutex), so it runs beside a bridge in use. `cargo test real -- --ignored --nocapture` asks the real bridge and the plug (sets no fan). Set `TOOLBOX_SANDBOX` to a
+session, the fan chip's mutex), so it runs beside a bridge in use. `cargo test real -- --ignored --nocapture` asks the real bridge and the plug (sets no fan). `cargo test how_far_off
+-- --ignored --nocapture` measures what the Power tab expects against copies of real power logs (`HM_LOGS` = their folder; it prints only
+average errors). Set `TOOLBOX_SANDBOX` to a
 word of your own when you start the built exe for a try: then it stays apart from an installed one.
 
 ## How it fits together
@@ -96,6 +98,12 @@ The motherboard's fan chip and the graphics card keep the last speed they were t
 | "Set up" or "Uninstall" while a fan is controlled | the monitor ends its session first |
 | the bridge is ended by force | nobody. The fans keep their speed until Windows restarts: a new bridge finds the board's fan chip in manual mode and takes that for the state to go back to |
 
+**The slowest speed** is 30 % for everything that is not on a graphics card – the board's headers, coolers and controllers on USB. The
+bridge keeps to it (`Least` in `LhmBridge.cs`), whoever asks, so no program can switch a fan off through it, and says it as `min` of the control;
+the controller and the curve editor take it from there. Never above what a control can do: one with a maximum of 25 % runs at 25 %. A
+graphics card keeps its driver's minimum. A pump's 60 % are a rule of `fans.rs` alone. A fan stands still only after it was handed back
+(Auto). Curves and fixed speeds saved below the limit are not changed, only raised when they are applied and drawn.
+
 **Far too hot** is 100 °C at the processor or 95 °C at the graphics card's core in three readings in a row, one every 5 s. The
 limits lie well above the monitor's own rule (100 % from the red limits on, by default 90 and 83 °C): 100 °C is where many Intel
 processors slow themselves down (one with too little cooling can stay there under full load; then the board has the fans until it has
@@ -150,6 +158,7 @@ beside the exe; the program in this repo's `dist\` reads the one of the repo.
 | `src/drive_log.rs` | the drives' wear, one entry a day (`data\drive_wear_per_day.json`), and the forecast of their life from it |
 | `src/data_files.rs` | the logs' names in `data\`, taking over the ones of 2.0.0, deleting them |
 | `src/device_names.rs` | the names the user gives to devices, and where the other tabs may show them |
+| `src/forecast.rs` | what today and this month are expected to use, from what days like them usually used |
 | `src/window.rs`, `src/link.rs` | the detail window and what goes between it and the monitor |
 | `src/history.rs`, `src/chart.rs` | each value's minimum, maximum and last hour (in the monitor's memory), and its chart in the window: small under a row or tile, large with zoom after a click into it |
 | `src/content.rs`, `detail_window.json` | which tab shows which values |
@@ -170,6 +179,10 @@ beside the exe; the program in this repo's `dist\` reads the one of the repo.
   follow" (a 3-pin fan on PWM – DC in the BIOS) or "does not turn". Then the header is as set again.
 - **A pump** (`pumps` in `settings.json`): controlled it never runs below 60 %, "Check" leaves it out, and 0 rpm three times in a row
   after it turned is said in red (a message only with “Show a window when a pump stops”).
+- **"Expected" for the day and the month** (`forecast.rs`): what is used so far + what days of this kind (weekday or weekend) usually used in
+  the hours still to come + for the month a usual day of its kind for each day left. "Usual": the last 8 weeks, averaged without the highest
+  and the lowest tenth. From 3 finished days of a kind on; until then the average of the finished days and the month at the same pace. With a
+  smart plug only days it measured completely. The texts in the tab say which of the two ways it is.
 - **The forecast of an SSD's life** (`drive_log.rs`): wear per GB written so far × GB a day lately, from 3 days on.
 - **The memory's rated speed** (`panels.rs`): from the part number of G.Skill, Corsair, Kingston, Crucial Ballistix, TeamGroup and ADATA.
 - **Too hot**: from the red limit of CPU or GPU on the status is red and says so, with or without the numbers in the taskbar. The Toolbox
@@ -185,8 +198,8 @@ beside the exe; the program in this repo's `dist\` reads the one of the repo.
 ## Rules for changes
 
 - Everything is Rust, except the bridge `bridge\LhmBridge.cs` (C#, because LibreHardwareMonitor is a .NET library).
-  Keep the bridge small: it only hands over raw values – what they mean is worked out in Rust. The one thing it decides itself is
-  when the fans go back.
+  Keep the bridge small: it only hands over raw values – what they mean is worked out in Rust. The two things it decides itself are
+  when the fans go back and how slow they may run.
 - A change to `LhmBridge.cs` or `Emergency.cs` makes "Set up" necessary again (the installed copy differs) – until then the monitor
   reads nothing. Say so before installing such a build.
 - What goes over the bridge's pipe is only added to, never changed.
@@ -213,6 +226,8 @@ What to try by hand after a change to it. ✓ tried by hand, ◐ so far only by 
 - ✓ Fans on the real hardware: curve, fixed, several together, names, Boost, Pump, Check. **Open:** two headers on the developer PC do
   not take their settings, probably because of the pump
 - ◐ The large chart: wheel, touchpad pinch, dragging, keys, a narrow window, drives' values
+- ◐ The least speed of 30 %: the editor's grey area, a header set to 30 % on the real hardware
+- ◐ "Expected" for the day and the month from days like them, and the old way with too few days
 - ◐ The smart plug or its Wi-Fi off for a minute: taskbar and fans go on
 - ◐ Too hot: the status turns red, the Toolbox gives an alarm
 - ◐ The bridge hands the fans back by itself: too hot, a command that hangs, a crash of the bridge, a device that cannot be read (only
@@ -226,5 +241,5 @@ What to try by hand after a change to it. ✓ tried by hand, ◐ so far only by 
 
 ## Later
 
-- **A better "expected" for the day and the month**: from how the days went before – weekdays against weekends, what a morning or an
-  evening usually uses – instead of the average of the finished days.
+- **Setting a display** (brightness, contrast, volume, input, through DDC/CI): the developer's display answers no such query, so it could not
+  be tried. If it comes: only behind a switch that is off by default, only what the display reports, and a question before changing the input.

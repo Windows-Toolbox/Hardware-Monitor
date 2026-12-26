@@ -464,7 +464,7 @@ impl DriveView {
             if let Some(part) = live.iter().flat_map(|l| &l.1).find(|l| Some(&l.sensor.id) == self.chart.as_ref()) {
                 ui.add_space(4.0);
                 let (area, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), chart::HEIGHT), Sense::hover());
-                let title = format!("{}  ·  {}", d.model, part.name);
+                let title = format!("{}  ·  {}", state.names.of(&d.model), part.name);
                 let small = chart::show(ui, area, &title, &part.sensor.kind, state.history.iter().find(|h| h.id == part.sensor.id));
                 if small.footer.is_some() {
                     out.footer = small.footer;

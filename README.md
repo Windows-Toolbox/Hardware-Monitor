@@ -9,11 +9,13 @@ It is a small program for Windows that runs in the background, on its own or in 
 
 - **Taskbar:** CPU and GPU temperature as numbers in green, yellow or red. A click on one opens the detail window.
 - **Detail window:** temperatures, load, clocks, voltages, fans, memory, drives and network, each with its minimum, its maximum and
-  its last hour. Also a privacy mode for screenshots, and the names and serial numbers of your hardware, ready to copy.
+  its last hour. A click opens that hour as a chart to zoom into. Also a privacy mode for screenshots, and the names and serial
+  numbers of your hardware, ready to copy – with names of your own for devices if you like.
 - **Fans:** a curve or a fixed speed for the graphics card and the motherboard's fan headers. Off until you switch a fan to it.
 - **Power:** how much energy the PC uses and what it costs – estimated, or measured by a smart plug (so far the Anker SOLIX Smart
   Plug Gen 2, over the home network).
 - **Drives:** their health like in CrystalDiskInfo, and a forecast of how long an SSD will last.
+- **Displays:** size, resolution, refresh rate, HDR – and a hint when a higher refresh rate is possible.
 - **FPS:** the frames per second of the running game as a tile, if you switch it on. Nothing goes into the game.
 - German and English.
 
@@ -71,7 +73,7 @@ After an update the page may ask for **Set up** once more. That happens when the
   everything the program shows there; you then reach it through the Toolbox or with a double-click on its exe.
 - **What it can read depends on the PC.** LibreHardwareMonitor does not know every motherboard, and a laptop often shows neither fans nor
   voltages. What is not there is not shown.
-- **Fans:** only the ones you set are touched. From the red temperature limit on they run at 100 %. When the program quits or crashes,
+- **Fans:** only the ones you set are touched, and on the motherboard none runs below 30 % (some fans need more than that to turn). From the red temperature limit on they run at 100 %. When the program quits or crashes,
   the board or the graphics card takes over again. It also does if something gets far too hot (processor 100 °C, graphics card
   95 °C), until it has cooled down. Do not let two programs control the same fan.
 - **Ending the bridge by force** (`LhmBridge.exe` in Task Manager) is the one case in which a fan keeps its last speed. Then restart
