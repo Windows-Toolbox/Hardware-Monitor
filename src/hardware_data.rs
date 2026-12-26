@@ -9,7 +9,8 @@
 //! Besides WMI a few short additions that Windows gives without admin rights (`probe.rs`) and the Nvidia driver
 //! (`nvml.rs`): video memory and PCIe link of the card, the link of each drive (NVMe: PCIe, SATA: Gb/s), whether a
 //! network adapter is connected, the BIOS's age, the memory in total and whether XMP works. They stand behind the
-//! names in the overview and its copy (" · PCIe 4.0 x8") and as fields of their own in the details.
+//! names in the overview and its copy (" · PCIe 4.0 x8") and as fields of their own in the details. The displays come
+//! from Windows alone (`displays.rs`), as in the tab "Displays".
 
 use std::collections::{BTreeMap, HashMap};
 use std::os::windows::process::CommandExt;
@@ -21,6 +22,7 @@ use regex::Regex;
 use serde_json::{Map, Value};
 
 use crate::content::Level;
+use crate::displays::{Display, Rate, exact_hz};
 use crate::energy::{fmt_date, num};
 use crate::nvml::{Facts, pcie_gen};
 use crate::probe::{Connection, Link};
@@ -76,6 +78,8 @@ pub struct Probes {
     pub sata: HashMap<u32, (u32, u32)>,
     /// Each network adapter's connection by its name.
     pub connections: HashMap<String, Connection>,
+    /// The connected displays.
+    pub displays: Vec<Display>,
     /// "YYYY-MM-DD" – for the BIOS's age.
     pub today: String,
 }
@@ -364,6 +368,50 @@ fn graphics_cards(rows: &[Row], gpus: &[Value], probes: &Probes) -> Vec<Device> 
             }
             d.extra = extra.iter().map(|e| format!(" · {e}")).collect();
             Some(d)
+        })
+        .collect()
+}
+
+/// The connected displays, one device each and in the same order – also what the tab "Displays" shows.
+pub fn displays(list: &[Display]) -> Vec<Device> {
+    // With one display its place says nothing.
+    let several = list.iter().filter(|d| d.picture.is_some()).count() > 1;
+    list.iter()
+        .map(|d| {
+            let p = d.picture.as_ref();
+            let hdr = p.and_then(|p| p.hdr).map(|(supported, on)| t!(if on { "hw.value.hdr_on" } else if supported { "hw.value.hdr_off" } else { "hw.value.hdr_none" }));
+            let place = p.filter(|_| several).map(|p| if p.main() { t!("hw.value.main_display") } else { format!("{}, {}", p.x, p.y) });
+            let mut device = Device::new(
+                d.name(),
+                fields(vec![
+                    ("manufacturer", d.maker().map(str::to_string)),
+                    ("model", d.model()),
+                    ("display_state", p.is_none().then(|| t!("hw.value.display_off"))),
+                    ("screen_size", d.size()),
+                    ("resolution", d.resolution()),
+                    ("display_scaling", p.and_then(|p| p.scaling).map(|s| format!("{s} %"))),
+                    ("interface", d.connector()),
+                    ("hdr", hdr),
+                    ("bit_depth", p.and_then(|p| p.bits).map(|b| t!("hw.value.bits_per_colour", bits = b))),
+                    ("desktop_place", place),
+                    ("same_picture", Some(d.same_picture(list).join(", "))),
+                    ("made", d.made()),
+                    ("serial_number", d.serial().map(str::to_string)),
+                ]),
+            );
+            if let Some(p) = p.filter(|p| p.hz > 0.0) {
+                let now = exact_hz(p.hz);
+                let (text, level) = match p.rate() {
+                    Some(Rate::Highest) => (t!("hw.value.rate_highest", now = now), Some(Level::Good)),
+                    Some(Rate::Lower(best)) => (t!("hw.value.rate_lower", now = now, best = best), Some(Level::Warn)),
+                    None if p.interlaced => (t!("hw.value.interlaced", now = now), None),
+                    None => (now, None),
+                };
+                device.insert(&["resolution"], "refresh_rate", text, level);
+            }
+            let short = [d.inches(), d.resolution(), p.filter(|p| p.hz > 0.0).map(|p| format!("{:.0} Hz", p.hz)), p.is_none().then(|| t!("hw.value.display_off_short"))];
+            device.extra = short.into_iter().flatten().map(|s| format!(" · {s}")).collect();
+            device
         })
         .collect()
 }
@@ -784,6 +832,7 @@ pub fn parse_with(v: &Value, probes: &Probes) -> Data {
     let categories: Vec<(&str, Vec<Device>)> = vec![
         ("processor", processors(&rows("processor"))),
         ("graphics_card", graphics_cards(&rows("video"), &gpus, probes)),
+        ("displays", displays(&probes.displays)),
         ("motherboard", motherboards(&rows("board"), &rows("bios"), &probes.today)),
         ("memory", memory_modules(&rows("memory"))),
         ("drives", drives(&rows("disks"), probes)),
@@ -842,6 +891,10 @@ fn probe(v: &Value) -> Probes {
         disk_links: if nvme.is_empty() { HashMap::new() } else { crate::probe::disk_links().into_iter().filter(|(n, _)| nvme.contains(n)).collect() },
         sata: numbered(11).into_iter().filter_map(|n| crate::probe::sata_speed(n).map(|s| (n, s))).collect(),
         connections: crate::probe::connections(),
+        displays: crate::displays::read().unwrap_or_else(|e| {
+            kit::app::log(&format!("hardware data: {e}"));
+            vec![]
+        }),
         today: crate::energy::today(),
     }
 }
@@ -1077,6 +1130,39 @@ mod tests {
         assert_eq!(months_since("20251001000000.000000+000", "2026-12-20"), Some(14));
         assert_eq!(age(14), "1 year and 2 months");
         assert_eq!((age(0), age(1), age(12), age(25)), ("less than a month".into(), "1 month".into(), "1 year".into(), "2 years and 1 month".into()));
+    }
+
+    #[test]
+    fn the_displays() {
+        kit::texts!();
+        kit::i18n::set_language("en");
+        let v = json!({"wmi": {
+            "video": [{"Name": "NVIDIA GeForce RTX 4060 Ti", "PNPDeviceID": r"PCI\VEN_10DE&DEV_2805&SUBSYS_89211043&REV_A1\4&1"}],
+            "board": [{"Manufacturer": "MSI", "Product": "X"}],
+        }});
+        let data = parse_with(&v, &Probes { displays: crate::displays::testing::examples(), ..Default::default() });
+        assert_eq!(
+            model_names_as_text(&data),
+            "Graphics card\n\tNVIDIA GeForce RTX 4060 Ti\n\
+             Displays\n\tSamsung TEST27 · 27″ · 2560 × 1440 · 120 Hz\n\tDELL TWO · 27″ · 2560 × 1440 · 60 Hz\n\tInternal display · 15.5″ · switched off in Windows\n\
+             Motherboard\n\tMSI X\n"
+        );
+        let shown = &data[1].1;
+        assert_eq!(
+            as_text("displays", &shown[..2], true),
+            "=== Displays ===\nSamsung TEST27\n  Manufacturer: Samsung\n  Model: TEST27\n  Screen size: 27″ (60 × 34 cm)\n  Resolution: 2560 × 1440\n  \
+             Refresh rate: 119.88 Hz – the highest Windows offers at this resolution\n  Scaling: 125 %\n  Interface: HDMI\n  HDR: supported, but off\n  Colour depth: 10 bits per colour\n  \
+             Position: main display (0, 0)\n  Manufactured: 2021, week 14\n  Serial number: ████████\n\n\
+             DELL TWO\n  Manufacturer: Dell\n  Model: DELL TWO\n  Screen size: 27″ (60 × 34 cm)\n  Resolution: 2560 × 1440\n  \
+             Refresh rate: 59.95 Hz – 144 Hz is possible\n  Scaling: 125 %\n  Interface: HDMI\n  HDR: supported, but off\n  Colour depth: 10 bits per colour\n  \
+             Position: 2560, 0\n  Manufactured: model year 2020"
+        );
+        assert_eq!((shown[0].level("refresh_rate"), shown[1].level("refresh_rate")), (Some(Level::Good), Some(Level::Warn)));
+        assert_eq!(shown[2].field("display_state"), Some("connected, but switched off in Windows"));
+        // One display alone: its place says nothing. None at all: no category.
+        let alone = displays(&crate::displays::testing::examples()[..1]);
+        assert_eq!((alone[0].field("desktop_place"), alone[0].field("serial_number")), (None, Some("SERIAL42")));
+        assert_eq!(parse(&v).iter().map(|(c, _)| c.as_str()).collect::<Vec<_>>(), ["graphics_card", "motherboard"]);
     }
 
     #[test]

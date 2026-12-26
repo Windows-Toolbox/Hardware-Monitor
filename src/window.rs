@@ -214,6 +214,7 @@ struct App {
     overview: crate::overview_view::OverviewView,
     fans: crate::fan_view::FanView,
     drives: crate::drive_view::DriveView,
+    displays: crate::display_view::DisplayView,
     /// Hardware data: read once per window, when the tab is first shown.
     hw: Option<HardwareData>,
     hw_reading: Option<mpsc::Receiver<Result<HardwareData, String>>>,
@@ -257,6 +258,7 @@ impl App {
             overview: Default::default(),
             fans: Default::default(),
             drives: Default::default(),
+            displays: Default::default(),
             hw: None,
             hw_reading: None,
             hw_overview: true,
@@ -499,6 +501,7 @@ impl eframe::App for App {
             Some("power") => self.power.show(ui, &state, &mut out),
             Some("fans") => self.fans.show(ui, &state, answered, &mut out),
             Some("health") => self.drives.show(ui, &state, &mut out),
+            Some("displays") => self.displays.show(ui, state.settings.privacy_mode, &mut out),
             Some("hardware_data") => hover = self.hardware_tab(ui, &ctx, &state, &mut out),
             Some(_) => {}
         });
@@ -1294,6 +1297,12 @@ pub(crate) mod testing {
 
         pub fn named(&self, name: &str) -> &Node {
             &self.nodes().find(|(_, n)| n.label() == Some(name)).unwrap_or_else(|| panic!("no {name:?}")).1
+        }
+
+        /// Where every widget with this role is, with its name.
+        pub fn places(&self, role: Role) -> Vec<(String, egui::Rect)> {
+            let rect = |n: &Node| n.bounds().map(|b| egui::Rect::from_min_max(egui::pos2(b.x0 as f32, b.y0 as f32), egui::pos2(b.x1 as f32, b.y1 as f32)));
+            self.nodes().filter(|(_, n)| n.role() == role).filter_map(|(_, n)| Some((n.label().or(n.value()).unwrap_or_default().to_string(), rect(n)?))).collect()
         }
 
         /// What a screen reader asks of the widget with this name.

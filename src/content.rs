@@ -19,7 +19,7 @@ pub struct Tab {
     pub title: String,
     #[serde(default)]
     pub groups: Vec<Group>,
-    /// A tab of its own instead of values: "overview", "power", "fans", "health", "hardware_data", "all".
+    /// A tab of its own instead of values: "overview", "power", "fans", "health", "displays", "hardware_data", "all".
     #[serde(default)]
     pub view: Option<String>,
     /// A line under the values (a text id) – with `hint_tab` a link to that tab.
@@ -489,6 +489,11 @@ mod tests {
         assert!(c.tabs.len() >= 10);
         assert!(c.tabs.iter().any(|t| t.view.as_deref() == Some("fans")));
         assert_eq!(c.tabs[0].view.as_deref(), Some("overview"), "the overview comes first");
+        // The displays stand behind the drives and need nothing from the bridge, but the monitor goes on sending.
+        let displays = c.tabs.iter().position(|t| t.title == "tab.displays").unwrap();
+        assert_eq!(c.tabs[displays - 1].title, "tab.drives");
+        let want = want(&c.tabs[displays]);
+        assert_eq!((want.view.as_str(), want.types(), want.anything()), ("displays", Some(vec![]), true));
         // Every link points at a tab that is there.
         for t in c.tabs.iter().filter_map(|t| t.hint_tab.as_ref()) {
             assert!(c.tabs.iter().any(|x| x.title == *t), "{t}");

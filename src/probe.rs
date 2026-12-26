@@ -25,7 +25,7 @@ pub struct Link {
     pub max_width: u32,
 }
 
-fn wide(text: &str) -> Vec<u16> {
+pub fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
@@ -131,7 +131,7 @@ fn interfaces(class: &GUID) -> Vec<Vec<u16>> {
     buffer.split(|c| *c == 0).filter(|p| !p.is_empty()).map(|p| p.iter().copied().chain(std::iter::once(0)).collect()).collect()
 }
 
-fn interface_instance(path: &[u16]) -> Option<String> {
+pub fn interface_instance(path: &[u16]) -> Option<String> {
     let mut buffer = vec![0u16; 512];
     let (mut kind, mut size) = (0u32, (buffer.len() * 2) as u32);
     let ok = unsafe { CM_Get_Device_Interface_PropertyW(path.as_ptr(), &INSTANCE_ID, &mut kind, buffer.as_mut_ptr().cast(), &mut size, 0) } == CR_SUCCESS;

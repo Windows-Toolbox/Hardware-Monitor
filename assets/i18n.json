@@ -635,6 +635,10 @@
     "de": "Laufwerke",
     "en": "Drives"
   },
+  "tab.displays": {
+    "de": "Bildschirme",
+    "en": "Displays"
+  },
   "tab.network": {
     "de": "Netzwerk",
     "en": "Network"
@@ -1367,6 +1371,46 @@
     "de": "Keine Laufwerke gefunden – den Zustand zu lesen braucht Admin-Rechte (die Brücke hat sie normalerweise).",
     "en": "No drives found – reading the health needs admin rights (the bridge normally has them)."
   },
+  "displays.reading": {
+    "de": "Bildschirme werden gelesen …",
+    "en": "Reading the displays …"
+  },
+  "displays.none": {
+    "de": "Windows meldet keinen angeschlossenen Bildschirm. Virtuelle Bildschirme (Fernzugriff, Streaming) stehen hier nicht.",
+    "en": "Windows reports no connected display. Virtual displays (remote access, streaming) are not listed here."
+  },
+  "displays.unreadable": {
+    "de": "Windows gibt die Bildschirme gerade nicht her – zum Beispiel, solange der PC ferngesteuert wird.",
+    "en": "Windows does not name the displays right now – for example while the PC is used remotely."
+  },
+  "displays.hint": {
+    "de": "Klick auf einen Wert kopiert ihn. Die Werte kommen aus Windows und aus dem Bildschirm selbst; sie werden alle {seconds} s neu gelesen, solange dieser Tab offen ist. Geändert wird hier nichts.",
+    "en": "Click a value to copy it. The values come from Windows and from the display itself; they are read again every {seconds} s while this tab is open. Nothing is changed here."
+  },
+  "displays.main": {
+    "de": "Hauptbildschirm",
+    "en": "main display"
+  },
+  "displays.rate.highest": {
+    "de": "Läuft mit {now} Hz – mehr bietet Windows bei dieser Auflösung nicht an",
+    "en": "Runs at {now} Hz – the highest rate Windows offers at this resolution"
+  },
+  "displays.rate.lower": {
+    "de": "Läuft mit {now} Hz, {best} Hz sind möglich",
+    "en": "Runs at {now} Hz, {best} Hz is possible"
+  },
+  "displays.rate.lower.hint": {
+    "de": "Umstellen: Windows-Einstellungen → System → Bildschirm → Erweiterte Anzeige.",
+    "en": "To change it: Windows settings → System → Display → Advanced display."
+  },
+  "displays.copy.help": {
+    "de": "Kopiert alle Daten dieses Bildschirms als Text (im Privatsphäre-Modus ohne Seriennummer).",
+    "en": "Copies all data of this display as text (in privacy mode without the serial number)."
+  },
+  "displays.copied": {
+    "de": "Daten von {name} kopiert",
+    "en": "Copied the data of {name}"
+  },
   "section.fans": {
     "de": "Lüfter",
     "en": "Fans"
@@ -2019,6 +2063,10 @@
     "de": "Grafikkarte",
     "en": "Graphics card"
   },
+  "hw.category.displays": {
+    "de": "Bildschirme",
+    "en": "Displays"
+  },
   "hw.category.motherboard": {
     "de": "Mainboard",
     "en": "Motherboard"
@@ -2282,6 +2330,14 @@
   "hw.name.graphics_card": {
     "de": "Grafikkarte",
     "en": "Graphics card"
+  },
+  "hw.name.display": {
+    "de": "Bildschirm",
+    "en": "Display"
+  },
+  "hw.name.internal_display": {
+    "de": "Eingebauter Bildschirm",
+    "en": "Internal display"
   },
   "hw.name.motherboard": {
     "de": "Mainboard",
@@ -2899,6 +2955,46 @@
     "de": "Takt jetzt",
     "en": "Speed now"
   },
+  "hw.field.display_state": {
+    "de": "Status",
+    "en": "Status"
+  },
+  "hw.field.screen_size": {
+    "de": "Bildgröße",
+    "en": "Screen size"
+  },
+  "hw.field.resolution": {
+    "de": "Auflösung",
+    "en": "Resolution"
+  },
+  "hw.field.refresh_rate": {
+    "de": "Bildwiederholrate",
+    "en": "Refresh rate"
+  },
+  "hw.field.display_scaling": {
+    "de": "Skalierung",
+    "en": "Scaling"
+  },
+  "hw.field.hdr": {
+    "de": "HDR",
+    "en": "HDR"
+  },
+  "hw.field.bit_depth": {
+    "de": "Farbtiefe",
+    "en": "Colour depth"
+  },
+  "hw.field.desktop_place": {
+    "de": "Position",
+    "en": "Position"
+  },
+  "hw.field.same_picture": {
+    "de": "Gleiches Bild wie",
+    "en": "Same picture as"
+  },
+  "hw.field.made": {
+    "de": "Baujahr",
+    "en": "Manufactured"
+  },
   "hw.explain.video_memory": {
     "de": "Eigener Speicher der Grafikkarte, laut Nvidia-Treiber.",
     "en": "The graphics card's own memory, as the Nvidia driver reports it."
@@ -2926,6 +3022,46 @@
   "hw.explain.speed_now": {
     "de": "Takt jetzt gegen den Nennwert der Riegel (bei XMP-Riegeln aus der Teilenummer).",
     "en": "Speed now against what the modules are rated for (for XMP modules from the part number)."
+  },
+  "hw.explain.display_state": {
+    "de": "Der Bildschirm ist angeschlossen, Windows benutzt ihn aber nicht. Einschalten: Windows-Einstellungen → System → Bildschirm.",
+    "en": "The display is connected, but Windows does not use it. To switch it on: Windows settings → System → Display."
+  },
+  "hw.explain.screen_size": {
+    "de": "Diagonale des Bildes in Zoll, dahinter Breite × Höhe – so gibt der Bildschirm es selbst an.",
+    "en": "The picture's diagonal in inches, then width × height – as the display itself reports it."
+  },
+  "hw.explain.resolution": {
+    "de": "Auflösung jetzt, in echten Bildpunkten (die Skalierung von Windows ändert sie nicht).",
+    "en": "The resolution now, in real pixels (the scaling of Windows does not change it)."
+  },
+  "hw.explain.refresh_rate": {
+    "de": "Wie oft in der Sekunde der Bildschirm ein neues Bild zeigt – und ob Windows bei dieser Auflösung und Farbtiefe mehr anbietet.",
+    "en": "How often a second the display shows a new picture – and whether Windows offers more at this resolution and colour depth."
+  },
+  "hw.explain.display_scaling": {
+    "de": "So groß zeigt Windows Schrift und Fenster auf diesem Bildschirm. 100 % = ohne Vergrößerung.",
+    "en": "How large Windows shows text and windows on this display. 100 % = not enlarged."
+  },
+  "hw.explain.hdr": {
+    "de": "Mehr Helligkeit und Farben, wenn Film oder Spiel es mitbringen. Ein- und ausschalten: Windows-Einstellungen → System → Bildschirm.",
+    "en": "More brightness and colours if the film or game has them. To switch it on or off: Windows settings → System → Display."
+  },
+  "hw.explain.bit_depth": {
+    "de": "Wie fein die Farben abgestuft sind: 8 Bit sind 256 Stufen je Grundfarbe, 10 Bit 1024.",
+    "en": "How finely the colours are graded: 8 bits are 256 steps per primary colour, 10 bits 1024."
+  },
+  "hw.explain.desktop_place": {
+    "de": "Wo die linke obere Ecke dieses Bildschirms liegt, in Bildpunkten nach rechts und nach unten gezählt von der Ecke des Hauptbildschirms (dort steht die Taskleiste mit der Uhr).",
+    "en": "Where the top left corner of this display lies, in pixels to the right and down from the corner of the main display (the one with the taskbar and the clock)."
+  },
+  "hw.explain.same_picture": {
+    "de": "Windows zeigt auf diesen Bildschirmen das Gleiche („Duplizieren“).",
+    "en": "Windows shows the same on these displays (“Duplicate”)."
+  },
+  "hw.explain.made": {
+    "de": "So steht es im Bildschirm selbst; fehlt, wenn der Hersteller nichts Brauchbares hinterlegt hat.",
+    "en": "As stored in the display itself; missing if the manufacturer stored nothing usable."
   },
   "hw.name.memory_total": {
     "de": "Gesamt",
@@ -3010,6 +3146,66 @@
   "hw.value.link_slower": {
     "de": "{link} – das Laufwerk kann {max}",
     "en": "{link} – the drive can do {max}"
+  },
+  "hw.value.rate_highest": {
+    "de": "{now} – mehr bietet Windows bei dieser Auflösung nicht an",
+    "en": "{now} – the highest Windows offers at this resolution"
+  },
+  "hw.value.rate_lower": {
+    "de": "{now} – {best} Hz sind möglich",
+    "en": "{now} – {best} Hz is possible"
+  },
+  "hw.value.interlaced": {
+    "de": "{now} (Zeilensprung)",
+    "en": "{now} (interlaced)"
+  },
+  "hw.value.hdr_on": {
+    "de": "an",
+    "en": "on"
+  },
+  "hw.value.hdr_off": {
+    "de": "möglich, aber aus",
+    "en": "supported, but off"
+  },
+  "hw.value.hdr_none": {
+    "de": "nicht möglich",
+    "en": "not supported"
+  },
+  "hw.value.bits_per_colour": {
+    "de": "{bits} Bit pro Farbe",
+    "en": "{bits} bits per colour"
+  },
+  "hw.value.main_display": {
+    "de": "Hauptbildschirm (0, 0)",
+    "en": "main display (0, 0)"
+  },
+  "hw.value.display_off": {
+    "de": "angeschlossen, aber in Windows ausgeschaltet",
+    "en": "connected, but switched off in Windows"
+  },
+  "hw.value.display_off_short": {
+    "de": "in Windows ausgeschaltet",
+    "en": "switched off in Windows"
+  },
+  "hw.value.made_week": {
+    "de": "{year}, Woche {week}",
+    "en": "{year}, week {week}"
+  },
+  "hw.value.model_year": {
+    "de": "Modelljahr {year}",
+    "en": "model year {year}"
+  },
+  "hw.value.connector_internal": {
+    "de": "eingebaut",
+    "en": "built in"
+  },
+  "hw.value.connector_usb": {
+    "de": "USB (Adapter oder Dock mit eigener Grafik)",
+    "en": "USB (an adapter or dock with its own graphics)"
+  },
+  "hw.value.connector_wireless": {
+    "de": "drahtlos (Miracast)",
+    "en": "wireless (Miracast)"
   },
   "hw.value.sata_up_to": {
     "de": "bis {speed}",

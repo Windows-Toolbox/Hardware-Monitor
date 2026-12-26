@@ -30,7 +30,7 @@ pub fn color(ui: &egui::Ui, level: Level) -> Color32 {
     }
 }
 
-fn frame(ui: &egui::Ui) -> egui::Frame {
+pub fn frame(ui: &egui::Ui) -> egui::Frame {
     egui::Frame::new()
         .fill(ui.visuals().faint_bg_color)
         .stroke(ui.visuals().widgets.noninteractive.bg_stroke)
@@ -51,7 +51,7 @@ fn line(ui: &mut egui::Ui, parts: &[(String, Option<Color32>)]) {
     });
 }
 
-fn small(ui: &mut egui::Ui, text: &str) {
+pub fn small(ui: &mut egui::Ui, text: &str) {
     ui.add(egui::Label::new(RichText::new(text).size(12.0).color(ui::muted(ui))).wrap());
 }
 

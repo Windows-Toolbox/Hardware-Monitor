@@ -15,7 +15,7 @@
     "  a section:         {\"section\": \"section.fans\", \"values\": [...], \"one_row\": true, \"shut\": true}  – folds; one_row puts",
     "                     values of the same name into one row (Fan #1: speed, then the control as a bar); shut: folded at the start",
     "  a tab of its own:  {\"title\": \"tab.power\", \"view\": \"power\"}  – overview, power, fans, health (the drives),",
-    "                     hardware_data, all (\"all\": everything LibreHardwareMonitor finds, for looking up names)",
+    "                     displays, hardware_data, all (\"all\": everything LibreHardwareMonitor finds, for looking up names)",
     "  a line below:      \"hint\": \"hint.fans_moved\", \"hint_tab\": \"tab.fans\"  – on a tab, a text with a link to a tab",
     "  a box above:       \"box\": \"ryzen\" (PPT, TDC, EDC against their limits), \"gpu\" (clock limit, power limit,",
     "                     PCIe), \"ram\" (speed, XMP), \"voltages\" (their colours)",
@@ -141,6 +141,7 @@
       ]}
     ], "hint": "hint.fans_moved", "hint_tab": "tab.fans"},
     {"title": "tab.drives", "view": "health"},
+    {"title": "tab.displays", "view": "displays"},
     {"title": "tab.network", "groups": [
       {"device": "network", "values": [
         {"sensor": "Download Speed"},

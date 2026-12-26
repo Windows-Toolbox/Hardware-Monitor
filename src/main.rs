@@ -16,6 +16,8 @@
 mod bridge;
 mod chart;
 mod content;
+mod display_view;
+mod displays;
 mod drive_log;
 mod drive_view;
 mod energy;
